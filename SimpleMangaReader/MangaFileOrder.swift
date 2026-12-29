@@ -170,6 +170,8 @@ enum MangaFileOrder {
                     i = ea
                     continue
                 }
+            } else if let ordered = asciiAlphanumericOrder(ca, cb) {
+                return ordered
             }
             return a.localizedStandardCompare(b)
         }
@@ -180,6 +182,21 @@ enum MangaFileOrder {
     @inline(__always)
     private static func isASCIIDigit(_ unit: UInt16) -> Bool {
         unit >= 48 && unit <= 57
+    }
+
+    /// 常见文件名的 ASCII 字母/数字快速比较：大小写不敏感；数字排在字母前。
+    /// 仅当双方都是 ASCII 字母或数字、且忽略大小写后仍不同时返回结果，其余（标点、大小写仅差异等）交回系统排序。
+    @inline(__always)
+    private static func asciiAlphanumericOrder(_ a: UInt16, _ b: UInt16) -> ComparisonResult? {
+        let aDigit = isASCIIDigit(a)
+        let bDigit = isASCIIDigit(b)
+        let aLetter = (a >= 65 && a <= 90) || (a >= 97 && a <= 122)
+        let bLetter = (b >= 65 && b <= 90) || (b >= 97 && b <= 122)
+        guard (aDigit || aLetter), (bDigit || bLetter) else { return nil }
+        let fa = (a >= 65 && a <= 90) ? a + 32 : a
+        let fb = (b >= 65 && b <= 90) ? b + 32 : b
+        if fa == fb { return nil }
+        return fa < fb ? .orderedAscending : .orderedDescending
     }
 
     private static func relativePath(_ url: URL, basePath: String) -> String {

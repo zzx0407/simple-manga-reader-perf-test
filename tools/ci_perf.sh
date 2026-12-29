@@ -45,6 +45,10 @@ finish_and_push() {
   cd "$ROOT" || exit "$rc"
   git config user.name "github-actions[bot]"
   git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+  # 不把构建产物提交回仓库；同时清理以前误提交的 DerivedData
+  rm -rf build-release Payload
+  git rm -r --cached -q build-test 2>/dev/null || true
+  git rm -r --cached -q build-release 2>/dev/null || true
   git add -A -- . ':(exclude).github' ':(exclude).perf-trigger' 2>/dev/null || git add -A
   if ! git diff --cached --quiet; then
     git commit -m "perf-ci: ${LABEL} [skip ci]" || true

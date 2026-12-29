@@ -57,7 +57,9 @@ final class PerformanceBenchmarks: XCTestCase {
         let sampleNames = [
             "第1话/page-2.jpg", "第1话/page-10.jpg", "第1话/page-02.jpg",
             "第2话/page-1.jpg", "第10话/page-1.jpg", ".cover.jpg",
-            "第1话/.hidden.jpg", "第1话/page-1.jpg", "第1话/page-11.jpg"
+            "第1话/.hidden.jpg", "第1话/page-1.jpg", "第1话/page-11.jpg",
+            "00.jpg", "page-0001.jpg", "page-0002.jpg", "Page-0003.jpg",
+            "A.jpg", "a.jpg", "b.jpg", "B.jpg", "第1话/page-1-A.jpg"
         ]
         let expectedSample = legacySortedRelativePaths(sampleNames)
         let actualSample = MangaFileOrder.sortedRelativePaths(sampleNames)
@@ -66,6 +68,25 @@ final class PerformanceBenchmarks: XCTestCase {
         if actualSample != expectedSample {
             notes["sort_expected"] = expectedSample.joined(separator: ",")
             notes["sort_actual"] = actualSample.joined(separator: ",")
+        }
+
+        // 隐藏封面优先 + 图片文件夹收集结果与原版一致
+        let hiddenDir = root.appendingPathComponent("hidden-cover-book", isDirectory: true)
+        try fm.createDirectory(at: hiddenDir, withIntermediateDirectories: true)
+        for name in ["1.jpg", "2.jpg", "10.jpg", ".cover.jpg", "._junk.jpg"] {
+            fm.createFile(atPath: hiddenDir.appendingPathComponent(name).path, contents: dummyData)
+        }
+        let hiddenCollected = MangaFileOrder.collectImages(in: hiddenDir).map(\.lastPathComponent)
+        let hiddenLegacy = legacyCollectImages(in: hiddenDir).map(\.lastPathComponent)
+        let hiddenCoverURL = MangaFileOrder.firstImage(in: hiddenDir)?.lastPathComponent
+        checks["hidden_cover_first"] = hiddenCollected.first == ".cover.jpg"
+            && hiddenCollected == hiddenLegacy
+            && hiddenCoverURL == ".cover.jpg"
+        XCTAssertEqual(hiddenCollected, hiddenLegacy)
+        XCTAssertEqual(hiddenCoverURL, ".cover.jpg")
+        if hiddenCollected != hiddenLegacy {
+            notes["hidden_expected"] = hiddenLegacy.joined(separator: ",")
+            notes["hidden_actual"] = hiddenCollected.joined(separator: ",")
         }
 
         // 2) 目录扫描：60 个子目录，每个 30 张图 + 1 个子目录
@@ -89,6 +110,15 @@ final class PerformanceBenchmarks: XCTestCase {
         }
         XCTAssertEqual(scannedCount, 60)
         metrics["folder_scan_60x30_legacy"] = scanLegacyMs
+
+        var legacyFullCount = 0
+        let scanLegacyFullMs = try averageMs(iterations: 3) {
+            autoreleasepool {
+                legacyFullCount = legacyScanFolderFull(scanRoot)
+            }
+        }
+        XCTAssertEqual(legacyFullCount, 60)
+        metrics["folder_scan_60x30_legacy_full"] = scanLegacyFullMs
 
         var optimizedScanCount = 0
         let scanColdMs = try averageMs(iterations: 3) {
@@ -390,6 +420,54 @@ final class PerformanceBenchmarks: XCTestCase {
             }
         }
         return result
+    }
+
+    /// v3.2.0 FolderView.load 完整逻辑（含构造列表项与本地化排序），用于同轮对照。
+    @MainActor
+    private func legacyScanFolderFull(_ folder: URL) -> Int {
+        func directImageExists(in subfolder: URL) -> Bool {
+            let children = (try? FileManager.default.contentsOfDirectory(
+                at: subfolder,
+                includingPropertiesForKeys: [.isDirectoryKey],
+                options: [.skipsHiddenFiles]
+            )) ?? []
+            for child in children {
+                if MangaFileOrder.isJunk(relativePath: child.lastPathComponent) { continue }
+                let isDir = (try? child.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
+                if isDir { continue }
+                if MangaFileOrder.imageExtensions.contains(child.pathExtension.lowercased()) { return true }
+            }
+            return false
+        }
+        let urls = (try? FileManager.default.contentsOfDirectory(
+            at: folder,
+            includingPropertiesForKeys: [.isDirectoryKey],
+            options: [.skipsHiddenFiles]
+        )) ?? []
+        var result: [FolderItem] = []
+        for child in urls {
+            let isDir = (try? child.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
+            if isDir {
+                let hasDirectImage = directImageExists(in: child)
+                result.append(FolderItem(url: child, kind: hasDirectImage ? .imageFolder : .directory))
+            } else {
+                let ext = child.pathExtension.lowercased()
+                if ext == "zip" || ext == "cbz" {
+                    result.append(FolderItem(url: child, kind: .archive))
+                } else if ext == "pdf" {
+                    result.append(FolderItem(url: child, kind: .pdf))
+                } else if ext == "epub" {
+                    result.append(FolderItem(url: child, kind: .epub))
+                }
+            }
+        }
+        result.sort { a, b in
+            if a.isDirectory != b.isDirectory {
+                return a.isDirectory && !b.isDirectory
+            }
+            return a.name.localizedStandardCompare(b.name) == .orderedAscending
+        }
+        return result.count
     }
 
     /// v3.2.0 原版 collectImages 逻辑，用于同轮对照。
