@@ -83,7 +83,6 @@ enum MangaFolderScanner {
                 options: [.skipsHiddenFiles]
             )) ?? []
             for child in children {
-                if Task.isCancelled { return false }
                 guard MangaFileOrder.imageExtensions.contains(child.pathExtension.lowercased()) else { continue }
                 if MangaFileOrder.isJunk(relativePath: child.lastPathComponent) { continue }
                 let isDir = (try? child.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
@@ -118,14 +117,18 @@ enum MangaFolderScanner {
                 }
             }
 
-            // 目录列表保持和 v3.2.0 完全一致的顺序：文件夹在前，再按文件名本地化自然排序。
-            result.sort { a, b in
-                if a.isDirectory != b.isDirectory {
-                    return a.isDirectory && !b.isDirectory
-                }
-                return a.name.localizedStandardCompare(b.name) == .orderedAscending
+            // 文件夹在前，再按与正文一致的自然排序规则排名称。
+            let directories = result.filter(\.isDirectory)
+            let files = result.filter { !$0.isDirectory }
+            let sortedDirectoryURLs = MangaFileOrder.sortedURLs(directories.map(\.url), relativeTo: folder)
+            let sortedFileURLs = MangaFileOrder.sortedURLs(files.map(\.url), relativeTo: folder)
+            var kindByURL: [URL: FolderItemKind] = [:]
+            for item in result { kindByURL[item.url] = item.kind }
+            let sortedItems = (sortedDirectoryURLs + sortedFileURLs).compactMap { url -> FolderItem? in
+                guard let kind = kindByURL[url] else { return nil }
+                return FolderItem(url: url, kind: kind)
             }
-            return MangaFolderScanResult(items: result, error: nil)
+            return MangaFolderScanResult(items: sortedItems, error: nil)
         } catch {
             return MangaFolderScanResult(items: [], error: error.localizedDescription)
         }

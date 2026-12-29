@@ -9,13 +9,34 @@ enum MangaFileOrder {
 
     static func isJunk(relativePath path: String) -> Bool {
         if path.hasPrefix("__MACOSX/") || path.contains("/__MACOSX/") { return true }
-        let name = (path as NSString).lastPathComponent
+        let name: Substring
+        if let slash = path.lastIndex(of: "/") {
+            name = path[path.index(after: slash)...]
+        } else {
+            name = path[...]
+        }
         if name == ".DS_Store" || name.hasPrefix("._") { return true }
         return false
     }
 
     static func isHidden(relativePath path: String) -> Bool {
-        path.split(separator: "/").contains { $0.hasPrefix(".") && $0 != "." && $0 != ".." }
+        var index = path.startIndex
+        let end = path.endIndex
+        while index < end {
+            if path[index] == "/" {
+                index = path.index(after: index)
+                continue
+            }
+            let componentStart = index
+            while index < end, path[index] != "/" {
+                index = path.index(after: index)
+            }
+            let component = path[componentStart..<index]
+            if component.first == ".", component != ".", component != ".." {
+                return true
+            }
+        }
+        return false
     }
 
     /// 规则：隐藏路径（常是封面）优先，其余按 Finder 自然排序。
@@ -30,53 +51,46 @@ enum MangaFileOrder {
 
     static func sortedURLs(_ urls: [URL], relativeTo base: URL? = nil) -> [URL] {
         let basePath = base?.standardizedFileURL.path ?? ""
-        let items = urls.map { makeSortItem($0, basePath: basePath) }
-        return items.sorted { compareSortItems($0, $1) == .orderedAscending }.map(\.url)
+        let pairs = urls.map { (url: $0, item: makeSortItem($0, basePath: basePath)) }
+        return pairs.sorted { compareSortItems($0.item, $1.item) == .orderedAscending }.map(\.url)
     }
 
     static func sortedRelativePaths(_ paths: [String]) -> [String] {
-        let items = paths.map {
-            SortItem(url: URL(fileURLWithPath: "/"), relativePath: $0)
-        }
+        let items = paths.map { SortItem(relativePath: $0) }
+        guard items.count > 1 else { return items.map(\.relativePath) }
         return items.sorted { compareSortItems($0, $1) == .orderedAscending }.map(\.relativePath)
     }
 
     static func collectImages(in dir: URL) -> [URL] {
-        guard let enumerator = FileManager.default.enumerator(
-            at: dir,
-            includingPropertiesForKeys: [.isRegularFileKey],
-            options: []
-        ) else { return [] }
-
         let basePath = dir.standardizedFileURL.path
+        guard let subpaths = try? FileManager.default.subpathsOfDirectory(atPath: basePath),
+              !subpaths.isEmpty else { return [] }
+
         var items: [SortItem] = []
-        for case let fileURL as URL in enumerator {
-            let rel = relativePath(fileURL, basePath: basePath)
+        items.reserveCapacity(subpaths.count)
+        for rel in subpaths {
             if isJunk(relativePath: rel) { continue }
-            if imageExtensions.contains(fileURL.pathExtension.lowercased()) {
-                items.append(SortItem(url: fileURL, relativePath: rel))
-            }
+            guard imageExtensions.contains((rel as NSString).pathExtension.lowercased()) else { continue }
+            items.append(SortItem(relativePath: rel))
         }
-        guard items.count > 1 else { return items.map(\.url) }
-        items.sort { compareSortItems($0, $1) == .orderedAscending }
-        return items.map(\.url)
+        guard !items.isEmpty else { return [] }
+        if items.count > 1 {
+            items.sort { compareSortItems($0, $1) == .orderedAscending }
+        }
+        return items.map { URL(fileURLWithPath: basePath + "/" + $0.relativePath) }
     }
 
     /// 只找排序后的第一张图片（列表封面用），避免把整个图片文件夹完整排序一遍。
     static func firstImage(in dir: URL) -> URL? {
-        guard let enumerator = FileManager.default.enumerator(
-            at: dir,
-            includingPropertiesForKeys: [.isRegularFileKey],
-            options: []
-        ) else { return nil }
-
         let basePath = dir.standardizedFileURL.path
+        guard let subpaths = try? FileManager.default.subpathsOfDirectory(atPath: basePath),
+              !subpaths.isEmpty else { return nil }
+
         var best: SortItem?
-        for case let fileURL as URL in enumerator {
-            let rel = relativePath(fileURL, basePath: basePath)
+        for rel in subpaths {
             if isJunk(relativePath: rel) { continue }
-            guard imageExtensions.contains(fileURL.pathExtension.lowercased()) else { continue }
-            let item = SortItem(url: fileURL, relativePath: rel)
+            guard imageExtensions.contains((rel as NSString).pathExtension.lowercased()) else { continue }
+            let item = SortItem(relativePath: rel)
             if let current = best {
                 if compareSortItems(item, current) == .orderedAscending {
                     best = item
@@ -85,19 +99,18 @@ enum MangaFileOrder {
                 best = item
             }
         }
-        return best?.url
+        guard let best else { return nil }
+        return URL(fileURLWithPath: basePath + "/" + best.relativePath)
     }
 
     // MARK: - 排序快速路径
 
     private struct SortItem {
-        let url: URL
         let relativePath: String
         let hidden: Bool
         let units: [UInt16]
 
-        init(url: URL, relativePath: String) {
-            self.url = url
+        init(relativePath: String) {
             self.relativePath = relativePath
             self.hidden = MangaFileOrder.isHidden(relativePath: relativePath)
             self.units = Array(relativePath.utf16)
@@ -105,7 +118,7 @@ enum MangaFileOrder {
     }
 
     private static func makeSortItem(_ url: URL, basePath: String) -> SortItem {
-        SortItem(url: url, relativePath: relativePath(url, basePath: basePath))
+        SortItem(relativePath: relativePath(url, basePath: basePath))
     }
 
     private static func compareSortItems(_ a: SortItem, _ b: SortItem) -> ComparisonResult {
@@ -170,12 +183,18 @@ enum MangaFileOrder {
     }
 
     private static func relativePath(_ url: URL, basePath: String) -> String {
-        let full = url.standardizedFileURL.path
+        let full = url.path
         if !basePath.isEmpty, full.hasPrefix(basePath) {
             var rel = String(full.dropFirst(basePath.count))
             while rel.hasPrefix("/") { rel.removeFirst() }
             return rel
         }
-        return full
+        let standardized = url.standardizedFileURL.path
+        if !basePath.isEmpty, standardized.hasPrefix(basePath) {
+            var rel = String(standardized.dropFirst(basePath.count))
+            while rel.hasPrefix("/") { rel.removeFirst() }
+            return rel
+        }
+        return standardized
     }
 }
