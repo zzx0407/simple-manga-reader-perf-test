@@ -1,0 +1,25 @@
+name: Performance CI
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - '.perf-trigger'
+
+permissions:
+  contents: write
+
+jobs:
+  perf:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Run performance pipeline
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash tools/ci_perf.sh
