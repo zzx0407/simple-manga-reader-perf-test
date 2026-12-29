@@ -91,9 +91,15 @@ if ! xcodegen generate > "$WORK/xcodegen.log" 2>&1; then
 fi
 
 # 3) 运行性能测试（iOS Simulator）
-UDID="$(xcrun simctl list devices available -j | python3 - <<'PY'
+xcrun simctl list devices available -j > "$WORK/simctl-devices.json" 2> "$WORK/simctl.err" || true
+xcrun simctl list runtimes -j > "$WORK/simctl-runtimes.json" 2>> "$WORK/simctl.err" || true
+xcrun simctl list devicetypes -j > "$WORK/simctl-devicetypes.json" 2>> "$WORK/simctl.err" || true
+UDID="$(python3 - "$WORK/simctl-devices.json" <<'PY'
 import json,sys
-data=json.load(sys.stdin)
+try:
+    data=json.load(open(sys.argv[1]))
+except Exception:
+    print(''); raise SystemExit
 cands=[]
 for runtime, devices in data.get('devices',{}).items():
     if 'iOS' not in runtime: continue
@@ -103,14 +109,45 @@ for runtime, devices in data.get('devices',{}).items():
 if not cands:
     print('')
 else:
-    # 优先 Pro 型号，其次任意 iPhone
     cands.sort(key=lambda x: (0 if 'Pro' in x[2] else 1, x[0]))
     print(cands[0][1])
 PY
 )"
 if [ -z "$UDID" ]; then
-  echo "no available iPhone simulator" > "$FAIL_FILE"
-  finish_and_push 1
+  # 如果 runner 上没有预建设备，则用可用 runtime + iPhone 设备类型创建一个
+  CREATED="$(python3 - "$WORK/simctl-runtimes.json" "$WORK/simctl-devicetypes.json" <<'PY'
+import json,sys
+try:
+    runtimes=json.load(open(sys.argv[1])).get('runtimes',[])
+    devtypes=json.load(open(sys.argv[2])).get('devicetypes',[])
+except Exception:
+    print(''); raise SystemExit
+rt=[r for r in runtimes if r.get('isAvailable') and 'iOS' in (r.get('name','')+r.get('identifier',''))]
+rt.sort(key=lambda r: tuple(int(x) for x in r.get('version','0').split('.') if x.isdigit()), reverse=True)
+dt=[d for d in devtypes if 'iPhone' in d.get('name','')]
+dt.sort(key=lambda d: (0 if 'Pro' in d.get('name','') else 1, d.get('name','')))
+if not rt or not dt:
+    print(''); raise SystemExit
+print(rt[0]['identifier'] + '|' + dt[0]['identifier'])
+PY
+)"
+  if [ -n "$CREATED" ]; then
+    RT="${CREATED%%|*}"
+    DT="${CREATED#*|}"
+    UDID="$(xcrun simctl create "Perf iPhone" "$DT" "$RT" 2>> "$WORK/simctl.err" || true)"
+  fi
+  if [ -z "$UDID" ]; then
+    {
+      echo "no available iPhone simulator"
+      echo "--- xcodebuild -version ---"; xcodebuild -version || true
+      echo "--- xcode-select -p ---"; xcode-select -p || true
+      echo "--- simctl err ---"; cat "$WORK/simctl.err" || true
+      echo "--- simctl runtimes ---"; cat "$WORK/simctl-runtimes.json" || true
+      echo "--- simctl devicetypes ---"; cat "$WORK/simctl-devicetypes.json" || true
+      echo "--- simctl devices ---"; cat "$WORK/simctl-devices.json" || true
+    } > "$FAIL_FILE"
+    finish_and_push 1
+  fi
 fi
 echo "SIMULATOR_UDID=$UDID"
 
