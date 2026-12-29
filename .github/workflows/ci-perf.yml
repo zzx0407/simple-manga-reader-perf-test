@@ -22,6 +22,18 @@ jobs:
       - name: Install XcodeGen
         run: brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
 
+      - name: Sync source snapshot
+        run: |
+          URL="$(python3 -c "import json; print(json.load(open('.perf-trigger'))['url'])")"
+          curl -fsSL "$URL" -o /tmp/perf-src.zip
+          rm -rf /tmp/perf-src && mkdir -p /tmp/perf-src
+          unzip -q /tmp/perf-src.zip -d /tmp/perf-src
+          TOP=/tmp/perf-src
+          if [ "$(find /tmp/perf-src -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')" = "1" ] && [ -d "$(find /tmp/perf-src -mindepth 1 -maxdepth 1 | head -1)" ] && [ ! -f "$(find /tmp/perf-src -mindepth 1 -maxdepth 1 | head -1)/project.yml" ]; then
+            TOP="$(find /tmp/perf-src -mindepth 1 -maxdepth 1 | head -1)"
+          fi
+          rsync -a --delete --exclude '.github' --exclude '.perf-trigger' --exclude 'perf' --exclude '.git' "$TOP/" ./
+
       - name: Run performance pipeline
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
