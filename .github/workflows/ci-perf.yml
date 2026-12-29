@@ -19,6 +19,9 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Install XcodeGen
+        run: brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
+
       - name: Run performance pipeline
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
