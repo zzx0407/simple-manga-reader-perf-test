@@ -35,6 +35,7 @@ PY
 echo "LABEL=$LABEL"
 echo "BUILD_IPA=$BUILD_IPA"
 
+# 记录测试/构建各阶段状态
 RESULT_FILE="$ROOT/perf/${LABEL}.json"
 FAIL_FILE="$ROOT/perf/failure-${LABEL}.txt"
 rm -f "$RESULT_FILE" "$FAIL_FILE"
@@ -62,6 +63,7 @@ if ! unzip -q "$ZIPFILE" -d "$SRC"; then
   finish_and_push 1
 fi
 
+# 如果 zip 只有一个顶层目录，进入该目录
 TOP_DIR="$SRC"
 if [ "$(find "$SRC" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')" = "1" ] && [ -d "$(find "$SRC" -mindepth 1 -maxdepth 1 | head -1)" ]; then
   FIRST="$(find "$SRC" -mindepth 1 -maxdepth 1 | head -1)"
@@ -73,7 +75,7 @@ fi
 rsync -a --delete \
   --exclude '.github' --exclude '.perf-trigger' --exclude 'perf' --exclude '.git' \
   "$TOP_DIR/" "$ROOT/" || {
-    echo "rsync failed" > "$FAIL_FILE"
+    tail -200 "$WORK/rsync.log" 2>/dev/null > "$FAIL_FILE" || echo "rsync failed" > "$FAIL_FILE"
     finish_and_push 1
   }
 
@@ -101,6 +103,7 @@ for runtime, devices in data.get('devices',{}).items():
 if not cands:
     print('')
 else:
+    # 优先 Pro 型号，其次任意 iPhone
     cands.sort(key=lambda x: (0 if 'Pro' in x[2] else 1, x[0]))
     print(cands[0][1])
 PY
@@ -129,6 +132,7 @@ if [ "$TEST_RC" -ne 0 ]; then
   finish_and_push 1
 fi
 
+# 提取 PERF_JSON_BEGIN / END 之间的 JSON，包装成结果文件
 python3 - "$WORK/test.log" "$RESULT_FILE" "$LABEL" <<'PY'
 import json, re, sys, datetime
 log_path, out_path, label = sys.argv[1], sys.argv[2], sys.argv[3]
