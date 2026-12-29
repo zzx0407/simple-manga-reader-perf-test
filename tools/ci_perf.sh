@@ -154,6 +154,7 @@ echo "SIMULATOR_UDID=$UDID"
 xcodebuild test \
   -project SimpleMangaReader.xcodeproj \
   -scheme PerfTests \
+  -configuration Release \
   -destination "platform=iOS Simulator,id=$UDID" \
   -derivedDataPath build-test \
   CODE_SIGNING_ALLOWED=NO \

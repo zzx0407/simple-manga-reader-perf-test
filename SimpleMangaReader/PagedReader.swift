@@ -228,6 +228,10 @@ struct PagedReader: View {
         }
         .onChange(of: isVerticalMode) { _, vertical in
             configureVolumeKeys(settings.volumeKeysEnabled && !vertical && scenePhase == .active)
+            updateThumbnailPrefetch()
+        }
+        .onChange(of: controlsHidden) { _, _ in
+            updateThumbnailPrefetch()
         }
         .onChange(of: scenePhase) { _, phase in
             // 后台时停掉静音保活播放，避免配合 audio 后台模式让 App 常驻耗电
@@ -242,8 +246,7 @@ struct PagedReader: View {
         }
         .onDisappear {
             volumeKeys.stop()
-            thumbnailPrefetchTask?.cancel()
-            thumbnailPrefetchTask = nil
+            cancelThumbnailPrefetch()
         }
         .sheet(isPresented: $showBookmarks) {
             BookmarksSheet(
@@ -458,6 +461,7 @@ struct PagedReader: View {
         guard !isScrubbing else { return }
         scrubSlot = currentSlot
         isScrubbing = true
+        cancelThumbnailPrefetch()
     }
 
     private func scrubTo(_ target: Int) {
@@ -493,6 +497,7 @@ struct PagedReader: View {
         guard isScrubbing else { return }
         let target = min(max(scrubSlot, 0), max(slotCount - 1, 0))
         isScrubbing = false
+        updateThumbnailPrefetch()
         if currentSlot != target {
             // 松手时优先用已有的小缩略图顶上，避免切页瞬间黑屏
             if images[target] == nil, fastImages[target] == nil,
@@ -685,8 +690,7 @@ struct PagedReader: View {
         fastRenderInFlight = false
         loadingSlots = []
         zoomRequest = nil
-        thumbnailPrefetchTask?.cancel()
-        thumbnailPrefetchTask = nil
+        cancelThumbnailPrefetch()
         scrubThumbnails.removeAll()
         guard !slots.isEmpty else { return }
         currentSlot = min(max(currentSlot, 0), slots.count - 1)
@@ -696,7 +700,9 @@ struct PagedReader: View {
             history.update(key: documentKey, index: primaryRawPage, total: source.pageCount)
         }
         loadAroundSlot(currentSlot)
-        startThumbnailPrefetch()
+        // 正常阅读时（控制栏隐藏）不在后台生成整本进度条缩略图，避免和翻页/预加载抢 CPU；
+        // 只有控制栏弹出、用户可能拖动进度条时才按需预取。
+        updateThumbnailPrefetch()
     }
 
     private func loadAroundSlot(_ slot: Int) {
@@ -723,9 +729,22 @@ struct PagedReader: View {
         trimFastCache()
     }
 
-    /// 后台把整本的极小缩略图按离当前页由近到远生成好，进度条快滑时可以直接命中，避免黑屏。
+    private func cancelThumbnailPrefetch() {
+        thumbnailPrefetchTask?.cancel()
+        thumbnailPrefetchTask = nil
+    }
+
+    private func updateThumbnailPrefetch() {
+        guard !controlsHidden, !isVerticalMode, !isScrubbing, slots.count > 1 else {
+            cancelThumbnailPrefetch()
+            return
+        }
+        startThumbnailPrefetch()
+    }
+
+    /// 控制栏弹出后，在后台把整本的极小缩略图按离当前页由近到远生成好，进度条快滑时可以直接命中，避免黑屏。
     private func startThumbnailPrefetch() {
-        guard !slots.isEmpty else { return }
+        guard !slots.isEmpty, !controlsHidden, !isVerticalMode, !isScrubbing else { return }
         let slotList = slots
         let source = source
         let autoCrop = settings.autoCropEnabled
@@ -749,13 +768,14 @@ struct PagedReader: View {
             }
         }
         let cache = scrubThumbnails
-        thumbnailPrefetchTask?.cancel()
+        cancelThumbnailPrefetch()
         thumbnailPrefetchTask = Task {
             // 先让当前页的高清渲染拿到 CPU，再慢慢补齐全本缩略图
-            try? await Task.sleep(nanoseconds: 180_000_000)
-            guard !Task.isCancelled else { return }
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            guard !Task.isCancelled, !controlsHidden, !isVerticalMode, !isScrubbing else { return }
             for slot in order {
                 if Task.isCancelled { return }
+                if controlsHidden || isVerticalMode || isScrubbing { return }
                 if cache.image(for: slot) != nil { continue }
                 let pages = slotList[slot]
                 let loaded = await Task.detached(priority: .utility) { () -> UIImage? in

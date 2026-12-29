@@ -38,8 +38,7 @@ final class ZipReaderModel: ObservableObject {
         Task.detached(priority: .userInitiated) {
             do {
                 try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-                try FileManager.default.unzipItem(at: zipURL, to: dir)
-                let pages = MangaFileOrder.collectImages(in: dir)
+                let pages = try ZipImageExtractor.extractImages(from: zipURL, to: dir)
                 await MainActor.run {
                     self.pageURLs = pages
                     if pages.isEmpty {
@@ -67,8 +66,7 @@ final class ZipReaderModel: ObservableObject {
                 .appendingPathComponent("manga-preload-\(UUID().uuidString)", isDirectory: true)
             do {
                 try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-                try FileManager.default.unzipItem(at: url, to: dir)
-                let pages = MangaFileOrder.collectImages(in: dir)
+                let pages = try ZipImageExtractor.extractImages(from: url, to: dir)
                 if pages.isEmpty {
                     try? FileManager.default.removeItem(at: dir)
                     MangaPreloadCache.shared.cancelPreload(for: url)

@@ -7,16 +7,15 @@ import ZIPFoundation
 /// 为文件夹列表生成并缓存 ZIP / PDF / EPUB / 图片文件夹的封面缩略图。
 @MainActor
 final class CoverStore: ObservableObject {
-    @Published private var covers: [String: UIImage] = [:]
-
-    private var loading: Set<String> = []
+    /// 用 NSCache 做内存上限管理：最多 240 张，并在系统内存吃紧时自动回收。
+    private let memory = NSCache<NSString, UIImage>()
+    private var inflight: [String: Task<UIImage?, Never>] = [:]
     private var failed: Set<String> = []
-    /// 内存里最多保留多少张封面缩略图；超出后按加载先后淘汰，磁盘缓存仍然保留，滚回列表时会重新读盘。
-    private let memoryLimit = 240
-    private var loadedOrder: [String] = []
     private let cacheDirectory: URL
 
     init() {
+        memory.countLimit = 240
+        memory.totalCostLimit = 128 * 1024 * 1024
         let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
         cacheDirectory = base.appendingPathComponent("SimpleMangaReaderCovers", isDirectory: true)
@@ -24,44 +23,50 @@ final class CoverStore: ObservableObject {
     }
 
     func image(for url: URL) -> UIImage? {
-        covers[url.standardizedFileURL.path]
+        memory.object(forKey: url.standardizedFileURL.path as NSString)
     }
 
+    /// 兼容旧调用：后台发起加载，完成后更新内存缓存。
     func loadCover(for url: URL) {
+        Task { _ = await cover(for: url) }
+    }
+
+    /// 异步取封面。同一个路径的并发请求会合并成一次生成，不再让整个列表跟着全局字典刷新。
+    func cover(for url: URL) async -> UIImage? {
         let key = url.standardizedFileURL.path
-        if covers[key] != nil || loading.contains(key) || failed.contains(key) { return }
-        loading.insert(key)
+        let cacheKey = key as NSString
+        if let cached = memory.object(forKey: cacheKey) {
+            return cached
+        }
+        if let task = inflight[key] {
+            return await task.value
+        }
+        if failed.contains(key) {
+            return nil
+        }
 
         let cacheURL = cacheDirectory.appendingPathComponent(Self.cacheFileName(for: key))
-        Task {
-            let generated = await Task.detached(priority: .utility) { () -> UIImage? in
-                if let cached = UIImage(contentsOfFile: cacheURL.path) {
-                    return cached
-                }
-                let image = Self.makeCover(for: url)
-                if let image, let data = image.jpegData(compressionQuality: 0.82) {
-                    try? data.write(to: cacheURL, options: .atomic)
-                }
-                return image
-            }.value
-
-            loading.remove(key)
-            if let generated {
-                store(generated, for: key)
-            } else {
-                failed.insert(key)
+        let task = Task.detached(priority: .utility) { () -> UIImage? in
+            // 磁盘缓存也用 ImageIO 在后台强制解码，避免图片展示时才在主线程懒解码。
+            if let cached = Self.downsampledImage(at: cacheURL, maxPixel: 300) {
+                return cached
             }
+            let image = Self.makeCover(for: url)
+            if let image, let data = image.jpegData(compressionQuality: 0.82) {
+                try? data.write(to: cacheURL, options: .atomic)
+            }
+            return image
         }
-    }
-
-    private func store(_ image: UIImage, for key: String) {
-        covers[key] = image
-        loadedOrder.removeAll { $0 == key }
-        loadedOrder.append(key)
-        while loadedOrder.count > memoryLimit {
-            let evicted = loadedOrder.removeFirst()
-            covers.removeValue(forKey: evicted)
+        inflight[key] = task
+        let generated = await task.value
+        inflight.removeValue(forKey: key)
+        if let generated {
+            let cost = generated.cgImage.map { $0.bytesPerRow * $0.height } ?? 1
+            memory.setObject(generated, forKey: cacheKey, cost: max(cost, 1))
+        } else {
+            failed.insert(key)
         }
+        return generated
     }
 
     nonisolated private static func cacheFileName(for key: String) -> String {
@@ -83,8 +88,8 @@ final class CoverStore: ObservableObject {
         }
         var isDir: ObjCBool = false
         if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue {
-            guard let first = MangaFileOrder.collectImages(in: url).first else { return nil }
-            // 直接让 ImageIO 按文件路径缩略解码，不必把整张原图读进内存
+            // 只找排序后的第一张图，不需要把整个图片文件夹完整排序。
+            guard let first = MangaFileOrder.firstImage(in: url) else { return nil }
             return downsampledImage(at: first, maxPixel: 300)
         }
         if ext == "zip" || ext == "cbz" {
@@ -99,19 +104,23 @@ final class CoverStore: ObservableObject {
     nonisolated private static func makeZipCover(from url: URL) -> UIImage? {
         guard let archive = Archive(url: url, accessMode: .read) else { return nil }
 
-        var candidates: [Entry] = []
+        // 单次遍历直接记住排序最靠前的图片，避免收集全部候选再排序。
+        var firstEntry: Entry?
         for entry in archive {
             guard entry.type == .file else { continue }
             let path = entry.path
             if MangaFileOrder.isJunk(relativePath: path) { continue }
             let ext = (path as NSString).pathExtension.lowercased()
-            if MangaFileOrder.imageExtensions.contains(ext) {
-                candidates.append(entry)
+            guard MangaFileOrder.imageExtensions.contains(ext) else { continue }
+            if let current = firstEntry {
+                if MangaFileOrder.comparePaths(path, current.path) == .orderedAscending {
+                    firstEntry = entry
+                }
+            } else {
+                firstEntry = entry
             }
         }
-        guard let first = candidates.min(by: {
-            MangaFileOrder.comparePaths($0.path, $1.path) == .orderedAscending
-        }) else { return nil }
+        guard let first = firstEntry else { return nil }
 
         var data = Data()
         do {

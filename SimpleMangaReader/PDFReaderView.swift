@@ -5,16 +5,20 @@ import CoreGraphics
 final class PDFDocumentHandle: @unchecked Sendable {
     let document: CGPDFDocument
     let pageOffset: Int
+    /// 页面缓存使用的稳定标识，按源文件路径区分不同 PDF。
+    let cacheKey: String
 
     init?(url: URL) {
         guard let document = CGPDFDocument(url as CFURL) else { return nil }
         self.document = document
         self.pageOffset = 0
+        self.cacheKey = url.standardizedFileURL.path
     }
 
     init(document: CGPDFDocument, pageOffset: Int = 0) {
         self.document = document
         self.pageOffset = pageOffset
+        self.cacheKey = "pdf-document-\(ObjectIdentifier(document).hashValue)"
     }
 
     var pageCount: Int {

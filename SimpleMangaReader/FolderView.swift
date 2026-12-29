@@ -1,6 +1,6 @@
 import SwiftUI
 
-enum FolderItemKind: Hashable {
+enum FolderItemKind: Hashable, Sendable {
     case directory
     case archive
     case pdf
@@ -28,7 +28,7 @@ enum FolderItemKind: Hashable {
     }
 }
 
-struct FolderItem: Identifiable, Hashable {
+struct FolderItem: Identifiable, Hashable, Sendable {
     let url: URL
     let kind: FolderItemKind
 
@@ -68,10 +68,11 @@ struct FolderView: View {
 
     @EnvironmentObject private var settings: ReaderSettings
     @EnvironmentObject private var history: ReadingHistoryStore
-    @EnvironmentObject private var covers: CoverStore
     @AppStorage(ReadingContinuationPreferences.enabledKey) private var autoResumeEnabled = true
 
     @State private var items: [FolderItem] = []
+    @State private var volumeURLs: [URL] = []
+    @State private var volumeIndexByURL: [URL: Int] = [:]
     @State private var loadError: String?
     @State private var filter: FolderListFilter = .all
     @State private var searchText = ""
@@ -80,10 +81,6 @@ struct FolderView: View {
     @State private var resumeDestination: ReaderDestination?
 
     private let progressTint = Color(red: 0.93, green: 0.72, blue: 0.24)
-
-    private var volumeURLs: [URL] {
-        items.filter { $0.isReadable }.map { $0.url }
-    }
 
     private var filteredItems: [FolderItem] {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -214,7 +211,7 @@ struct FolderView: View {
                     NavigationLink {
                         VolumeReaderView(
                             volumes: volumeURLs,
-                            startIndex: volumeURLs.firstIndex(of: item.url) ?? 0,
+                            startIndex: volumeIndexByURL[item.url] ?? 0,
                             resumeAtSaved: autoResumeEnabled && history.hasResumableProgress(for: item.url)
                         )
                     } label: {
@@ -369,7 +366,7 @@ struct FolderView: View {
     }
 
     private func resumeReading(_ item: FolderItem) {
-        guard let index = volumeURLs.firstIndex(of: item.url) else { return }
+        guard let index = volumeIndexByURL[item.url] else { return }
         resumeDestination = ReaderDestination(
             volumes: volumeURLs,
             startIndex: index,
@@ -378,7 +375,7 @@ struct FolderView: View {
     }
 
     private func startReadingFromBeginning(_ item: FolderItem) {
-        guard let index = volumeURLs.firstIndex(of: item.url) else { return }
+        guard let index = volumeIndexByURL[item.url] else { return }
         resumeDestination = ReaderDestination(
             volumes: volumeURLs,
             startIndex: index,
@@ -388,7 +385,7 @@ struct FolderView: View {
 
     // MARK: - 读取目录
 
-    /// 目录枚举和子文件夹探测放到后台线程，避免网盘或大目录卡住界面。
+    /// 目录枚举和子文件夹探测放到后台线程，并带短时缓存；同时预先算好可阅读卷列表与索引。
     private func load() async {
         isSelecting = false
         selectedURLs.removeAll()
@@ -396,62 +393,8 @@ struct FolderView: View {
         filter = .all
 
         let folder = url
-        let scanTask = Task.detached(priority: .userInitiated) { () -> (items: [FolderItem], error: String?) in
-            func directImageExists(in subfolder: URL) -> Bool {
-                let children = (try? FileManager.default.contentsOfDirectory(
-                    at: subfolder,
-                    includingPropertiesForKeys: [.isDirectoryKey],
-                    options: [.skipsHiddenFiles]
-                )) ?? []
-                for child in children {
-                    if Task.isCancelled { return false }
-                    if MangaFileOrder.isJunk(relativePath: child.lastPathComponent) { continue }
-                    let isDir = (try? child.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
-                    if isDir { continue }
-                    let ext = child.pathExtension.lowercased()
-                    if MangaFileOrder.imageExtensions.contains(ext) {
-                        return true
-                    }
-                }
-                return false
-            }
-
-            do {
-                let keys: [URLResourceKey] = [.isDirectoryKey]
-                let urls = try FileManager.default.contentsOfDirectory(
-                    at: folder,
-                    includingPropertiesForKeys: keys,
-                    options: [.skipsHiddenFiles]
-                )
-                var result: [FolderItem] = []
-                for child in urls {
-                    if Task.isCancelled { return ([], nil) }
-                    let values = try? child.resourceValues(forKeys: [.isDirectoryKey])
-                    let isDir = values?.isDirectory ?? false
-                    if isDir {
-                        let hasDirectImage = directImageExists(in: child)
-                        result.append(FolderItem(url: child, kind: hasDirectImage ? .imageFolder : .directory))
-                    } else {
-                        let ext = child.pathExtension.lowercased()
-                        if ext == "zip" || ext == "cbz" {
-                            result.append(FolderItem(url: child, kind: .archive))
-                        } else if ext == "pdf" {
-                            result.append(FolderItem(url: child, kind: .pdf))
-                        } else if ext == "epub" {
-                            result.append(FolderItem(url: child, kind: .epub))
-                        }
-                    }
-                }
-                result.sort { a, b in
-                    if a.isDirectory != b.isDirectory {
-                        return a.isDirectory && !b.isDirectory
-                    }
-                    return a.name.localizedStandardCompare(b.name) == .orderedAscending
-                }
-                return (result, nil)
-            } catch {
-                return ([], error.localizedDescription)
-            }
+        let scanTask = Task.detached(priority: .userInitiated) {
+            MangaFolderScanner.scan(folder: folder)
         }
         let scanned = await withTaskCancellationHandler {
             await scanTask.value
@@ -462,6 +405,14 @@ struct FolderView: View {
         guard !Task.isCancelled else { return }
         items = scanned.items
         loadError = scanned.error
+        let readable = scanned.items.filter { $0.isReadable }.map { $0.url }
+        volumeURLs = readable
+        var indices: [URL: Int] = [:]
+        indices.reserveCapacity(readable.count)
+        for (index, itemURL) in readable.enumerated() {
+            indices[itemURL] = index
+        }
+        volumeIndexByURL = indices
     }
 }
 
@@ -470,10 +421,11 @@ struct CoverThumbnail: View {
     let kind: FolderItemKind
 
     @EnvironmentObject private var covers: CoverStore
+    @State private var image: UIImage?
 
     var body: some View {
         Group {
-            if let image = covers.image(for: url) {
+            if let image {
                 Image(uiImage: image)
                     .resizable()
                     .scaledToFill()
@@ -488,8 +440,8 @@ struct CoverThumbnail: View {
         }
         .frame(width: 46, height: 62)
         .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-        .onAppear {
-            covers.loadCover(for: url)
+        .task(id: url) {
+            image = await covers.cover(for: url)
         }
     }
 }
