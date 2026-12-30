@@ -10,14 +10,10 @@ on:
 permissions:
   contents: write
 
-concurrency:
-  group: perf-ci-main
-  cancel-in-progress: true
-
 jobs:
   perf:
     runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -25,9 +21,11 @@ jobs:
           fetch-depth: 0
 
       - name: Install XcodeGen
-        run: brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
+        timeout-minutes: 10
+        run: brew list xcodegen >/dev/null 2>&1 || HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
 
       - name: Sync source snapshot
+        timeout-minutes: 5
         run: |
           URL="$(python3 -c "import json; print(json.load(open('.perf-trigger'))['url'])")"
           curl -fsSL "$URL" -o /tmp/perf-src.zip
@@ -40,6 +38,7 @@ jobs:
           rsync -a --delete --exclude '.github' --exclude '.perf-trigger' --exclude 'perf' --exclude '.git' "$TOP/" ./
 
       - name: Run performance pipeline
+        timeout-minutes: 24
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: bash tools/ci_perf.sh
