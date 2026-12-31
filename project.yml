@@ -24,7 +24,7 @@ targets:
     info:
       path: Support/Info.plist
       properties:
-        CFBundleDisplayName: "简易阅读性能测试版"
+        CFBundleDisplayName: "简易阅读测试版"
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         LSApplicationCategoryType: "public.app-category.entertainment"
@@ -47,8 +47,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.zzx.simplemangareader.perftest
         PRODUCT_NAME: SimpleMangaReader
-        MARKETING_VERSION: "3.3.0"
-        CURRENT_PROJECT_VERSION: "330"
+        MARKETING_VERSION: "3.4.0"
+        CURRENT_PROJECT_VERSION: "340"
         GENERATE_INFOPLIST_FILE: NO
         TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
@@ -65,7 +65,7 @@ targets:
     info:
       path: Support/NightReadingControl-Info.plist
       properties:
-        CFBundleDisplayName: "简易阅读性能测试版"
+        CFBundleDisplayName: "简易阅读测试版"
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         NSExtension:
@@ -74,8 +74,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.zzx.simplemangareader.perftest.nightreading
         PRODUCT_NAME: SimpleMangaReaderControl
-        MARKETING_VERSION: "3.3.0"
-        CURRENT_PROJECT_VERSION: "330"
+        MARKETING_VERSION: "3.4.0"
+        CURRENT_PROJECT_VERSION: "340"
         GENERATE_INFOPLIST_FILE: NO
         TARGETED_DEVICE_FAMILY: "1,2"
         SKIP_INSTALL: YES

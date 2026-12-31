@@ -73,6 +73,7 @@ struct NovelReaderView: View {
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var settings: NovelSettingsStore
     @EnvironmentObject private var library: NovelLibraryStore
+    @EnvironmentObject private var personalization: AppPersonalization
     @StateObject private var model = NovelReaderModel()
     @StateObject private var tts = NovelTTSController()
     @StateObject private var saveDebouncer = NovelSaveDebouncer()
@@ -718,6 +719,7 @@ struct NovelReaderView: View {
         case .settings:
             NovelSettingsView()
                 .environmentObject(settings)
+                .environmentObject(personalization)
         case .noteEditor(let draft):
             NoteEditorSheet(draft: draft) { text in
                 saveNoteDraft(draft, note: text)

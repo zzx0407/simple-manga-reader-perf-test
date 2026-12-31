@@ -68,6 +68,9 @@ struct FolderView: View {
 
     @EnvironmentObject private var settings: ReaderSettings
     @EnvironmentObject private var history: ReadingHistoryStore
+    @EnvironmentObject private var personalization: AppPersonalization
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage(ReadingContinuationPreferences.enabledKey) private var autoResumeEnabled = true
 
     @State private var items: [FolderItem] = []
@@ -79,8 +82,13 @@ struct FolderView: View {
     @State private var isSelecting = false
     @State private var selectedURLs: Set<URL> = []
     @State private var resumeDestination: ReaderDestination?
+    @State private var revealRows = false
 
-    private let progressTint = Color(red: 0.93, green: 0.72, blue: 0.24)
+    @Namespace private var filterNamespace
+
+    private var motionActive: Bool {
+        personalization.motionEnabled && !reduceMotion
+    }
 
     private var filteredItems: [FolderItem] {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -116,6 +124,60 @@ struct FolderView: View {
         return base
     }
 
+    private struct FolderStats {
+        var total = 0
+        var reading = 0
+        var read = 0
+    }
+
+    private var stats: FolderStats {
+        var result = FolderStats()
+        for item in items where item.isReadable {
+            result.total += 1
+            guard let record = history.record(for: item.url) else { continue }
+            if record.markedRead || record.percent >= 100 {
+                result.read += 1
+            } else {
+                result.reading += 1
+            }
+        }
+        return result
+    }
+
+    private func filterCounts() -> [FolderListFilter: Int] {
+        var counts: [FolderListFilter: Int] = [.all: 0, .unread: 0, .reading: 0, .read: 0]
+        for item in items where item.isReadable {
+            counts[.all, default: 0] += 1
+            let record = history.record(for: item.url)
+            let isRead = (record?.markedRead ?? false) || ((record?.percent ?? 0) >= 100)
+            if record == nil {
+                counts[.unread, default: 0] += 1
+            } else if isRead {
+                counts[.read, default: 0] += 1
+            } else {
+                counts[.reading, default: 0] += 1
+            }
+        }
+        return counts
+    }
+
+    private var continueItem: (item: FolderItem, record: ReadingRecord)? {
+        guard filter == .all,
+              searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              !isSelecting else { return nil }
+        var best: (FolderItem, ReadingRecord)?
+        for item in items where item.isReadable {
+            guard history.hasResumableProgress(for: item.url),
+                  let record = history.record(for: item.url),
+                  !record.markedRead,
+                  record.percent < 100 else { continue }
+            if best == nil || record.updatedAt > best!.1.updatedAt {
+                best = (item, record)
+            }
+        }
+        return best
+    }
+
     var body: some View {
         Group {
             if let loadError {
@@ -131,27 +193,7 @@ struct FolderView: View {
                     description: Text("支持子文件夹、ZIP/CBZ、PDF、EPUB 和图片文件夹")
                 )
             } else {
-                VStack(spacing: 0) {
-                    Picker("筛选", selection: $filter) {
-                        ForEach(FolderListFilter.allCases) { option in
-                            Text(option.title).tag(option)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 8)
-
-                    if visibleItems.isEmpty {
-                        ContentUnavailableView(
-                            "没有符合条件的漫画",
-                            systemImage: "magnifyingglass",
-                            description: Text(filter == .all ? "换个关键词试试" : "换个筛选条件试试")
-                        )
-                        .frame(maxHeight: .infinity)
-                    } else {
-                        listContent
-                    }
-                }
+                libraryScroll
             }
         }
         .navigationTitle(url.lastPathComponent.isEmpty ? "漫画" : url.lastPathComponent)
@@ -184,49 +226,597 @@ struct FolderView: View {
         .safeAreaInset(edge: .bottom) {
             if isSelecting {
                 selectionBar
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
             }
+        }
+        .animation(motionActive ? .spring(response: 0.34, dampingFraction: 0.82) : nil, value: isSelecting)
+        .onChange(of: filter) { _, _ in
+            replayReveal()
+        }
+        .onChange(of: personalization.libraryLayout) { _, _ in
+            replayReveal()
         }
         .task(id: url) {
             await load()
         }
     }
 
-    private var listContent: some View {
-        List {
-            ForEach(visibleItems) { item in
-                if item.isDirectory {
-                    NavigationLink {
-                        FolderView(url: item.url)
-                    } label: {
-                        Label(item.name, systemImage: "folder.fill")
-                    }
-                } else if isSelecting {
+    // MARK: - 主滚动区
+
+    private var libraryScroll: some View {
+        ScrollView {
+            LazyVStack(spacing: 14) {
+                if personalization.showLibraryInsights {
+                    insightsRow
+                }
+
+                filterBar
+
+                if let continueItem {
+                    continueReadingCard(item: continueItem.item, record: continueItem.record)
+                        .transition(.scale(scale: 0.97).combined(with: .opacity))
+                }
+
+                if visibleItems.isEmpty {
+                    emptyFilterState
+                } else {
+                    libraryContent
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 6)
+            .padding(.bottom, isSelecting ? 24 : 36)
+        }
+        .scrollIndicators(.hidden)
+        .animation(motionActive ? .spring(response: 0.38, dampingFraction: 0.84) : nil, value: filter)
+        .animation(motionActive ? .spring(response: 0.38, dampingFraction: 0.84) : nil, value: searchText)
+    }
+
+    private var insightsRow: some View {
+        let currentStats = stats
+        return HStack(spacing: 8) {
+            LibraryStatTile(
+                icon: "books.vertical.fill",
+                value: "\(currentStats.total)",
+                label: "藏书",
+                tint: personalization.accentColor
+            )
+            LibraryStatTile(
+                icon: "eye.fill",
+                value: "\(currentStats.reading)",
+                label: "在读",
+                tint: personalization.accentSecondaryColor
+            )
+            LibraryStatTile(
+                icon: "checkmark.seal.fill",
+                value: "\(currentStats.read)",
+                label: "已读",
+                tint: Color.green
+            )
+        }
+        .transition(.opacity.combined(with: .move(edge: .top)))
+    }
+
+    private var filterBar: some View {
+        let counts = filterCounts()
+        return ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(FolderListFilter.allCases) { option in
                     Button {
-                        toggleSelection(item.url)
+                        guard filter != option else { return }
+                        withAnimation(motionActive ? .spring(response: 0.34, dampingFraction: 0.8) : nil) {
+                            filter = option
+                        }
                     } label: {
-                        fileRow(item, showSelectionMark: true)
+                        HStack(spacing: 5) {
+                            Text(option.title)
+                            Text("\(counts[option] ?? 0)")
+                                .font(.caption2.weight(.bold))
+                                .monospacedDigit()
+                                .opacity(0.78)
+                        }
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(filter == option ? Color.white : Color.primary.opacity(0.70))
+                        .padding(.horizontal, 13)
+                        .padding(.vertical, 8)
+                        .background {
+                            if filter == option {
+                                Capsule()
+                                    .fill(
+                                        LinearGradient(
+                                            colors: [
+                                                personalization.accentColor,
+                                                personalization.accentSecondaryColor.opacity(0.86)
+                                            ],
+                                            startPoint: .leading,
+                                            endPoint: .trailing
+                                        )
+                                    )
+                                    .shadow(color: personalization.accentColor.opacity(0.24), radius: 5, y: 2)
+                                    .matchedGeometryEffect(id: "folder-filter-pill", in: filterNamespace)
+                            } else {
+                                Capsule()
+                                    .fill(Color.primary.opacity(0.065))
+                            }
+                        }
+                        .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
-                } else {
-                    NavigationLink {
-                        VolumeReaderView(
-                            volumes: volumeURLs,
-                            startIndex: volumeIndexByURL[item.url] ?? 0,
-                            resumeAtSaved: autoResumeEnabled && history.hasResumableProgress(for: item.url)
+                }
+            }
+            .padding(.vertical, 2)
+        }
+    }
+
+    private func continueReadingCard(item: FolderItem, record: ReadingRecord) -> some View {
+        Button {
+            resumeReading(item)
+        } label: {
+            HStack(spacing: 13) {
+                CoverThumbnail(url: item.url, kind: item.kind, width: 58, height: 80, cornerRadius: 12)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 5) {
+                        Image(systemName: "play.circle.fill")
+                        Text("接着读")
+                    }
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(personalization.accentColor)
+
+                    Text(item.name)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(2)
+                        .truncationMode(.middle)
+                        .multilineTextAlignment(.leading)
+
+                    PillProgressBar(
+                        progress: Double(record.percent) / 100.0,
+                        tint: personalization.accentColor,
+                        secondary: personalization.accentSecondaryColor,
+                        height: 5
+                    )
+
+                    Text("已读 \(record.percent)% · 第 \(min(record.index + 1, max(record.total, 1))) / \(max(record.total, 1)) 页")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+
+                Spacer(minLength: 4)
+
+                ZStack {
+                    Circle()
+                        .fill(
+                            LinearGradient(
+                                colors: [
+                                    personalization.accentColor,
+                                    personalization.accentSecondaryColor.opacity(0.86)
+                                ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
                         )
-                    } label: {
-                        fileRow(item, showSelectionMark: false)
-                    }
-                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                        fileActions(item)
-                    }
-                    .contextMenu {
-                        fileActions(item)
-                    }
+                        .frame(width: 36, height: 36)
+                        .shadow(color: personalization.accentColor.opacity(0.28), radius: 6, y: 3)
+                    Image(systemName: "arrow.left")
+                        .font(.footnote.weight(.heavy))
+                        .foregroundStyle(.white)
+                }
+            }
+            .padding(13)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .strokeBorder(personalization.accentColor.opacity(0.24), lineWidth: 1)
+            )
+            .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.20 : 0.07), radius: 10, y: 4)
+        }
+        .buttonStyle(CardPressButtonStyle())
+        .accessibilityLabel("接着读 \(item.name)，已读 \(record.percent)%")
+    }
+
+    private var emptyFilterState: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "sparkle.magnifyingglass")
+                .font(.system(size: 34, weight: .medium))
+                .foregroundStyle(personalization.accentColor)
+            Text("没有符合条件的漫画")
+                .font(.headline)
+            Text(filter == .all ? "换个关键词试试" : "换个筛选条件试试")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            Button("查看全部") {
+                withAnimation(motionActive ? .spring(response: 0.34, dampingFraction: 0.82) : nil) {
+                    filter = .all
+                    searchText = ""
+                }
+            }
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(personalization.accentColor)
+            .padding(.horizontal, 15)
+            .padding(.vertical, 8)
+            .background(personalization.accentColor.opacity(0.12), in: Capsule())
+        }
+        .padding(.vertical, 42)
+        .frame(maxWidth: .infinity)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+    }
+
+    // MARK: - 列表 / 网格
+
+    @ViewBuilder
+    private var libraryContent: some View {
+        if personalization.libraryLayout == .grid {
+            LazyVGrid(
+                columns: [GridItem(.adaptive(minimum: 102, maximum: 150), spacing: 13)],
+                spacing: 16
+            ) {
+                ForEach(visibleItems.indices, id: \.self) { index in
+                    let item = visibleItems[index]
+                    gridCell(item, index: index)
+                }
+            }
+            .transition(.opacity)
+        } else {
+            LazyVStack(spacing: 10) {
+                ForEach(visibleItems.indices, id: \.self) { index in
+                    let item = visibleItems[index]
+                    cardCell(item, index: index)
+                }
+            }
+            .transition(.opacity)
+        }
+    }
+
+    @ViewBuilder
+    private func cardCell(_ item: FolderItem, index: Int) -> some View {
+        Group {
+            if item.isDirectory {
+                NavigationLink {
+                    FolderView(url: item.url)
+                } label: {
+                    directoryCard(item)
+                }
+                .buttonStyle(CardPressButtonStyle())
+            } else if isSelecting {
+                Button {
+                    toggleSelection(item.url)
+                } label: {
+                    fileCard(item, showSelectionMark: true)
+                }
+                .buttonStyle(CardPressButtonStyle())
+            } else {
+                NavigationLink {
+                    VolumeReaderView(
+                        volumes: volumeURLs,
+                        startIndex: volumeIndexByURL[item.url] ?? 0,
+                        resumeAtSaved: autoResumeEnabled && history.hasResumableProgress(for: item.url)
+                    )
+                } label: {
+                    fileCard(item, showSelectionMark: false)
+                }
+                .buttonStyle(CardPressButtonStyle())
+                .contextMenu {
+                    fileActions(item)
                 }
             }
         }
-        .listStyle(.plain)
+        .opacity(revealRows ? 1 : 0)
+        .offset(y: revealRows ? 0 : 14)
+        .animation(
+            motionActive
+                ? .spring(response: 0.42, dampingFraction: 0.86).delay(Double(min(index, 10)) * 0.028)
+                : nil,
+            value: revealRows
+        )
+    }
+
+    @ViewBuilder
+    private func gridCell(_ item: FolderItem, index: Int) -> some View {
+        Group {
+            if item.isDirectory {
+                NavigationLink {
+                    FolderView(url: item.url)
+                } label: {
+                    directoryGridCard(item)
+                }
+                .buttonStyle(CardPressButtonStyle())
+            } else if isSelecting {
+                Button {
+                    toggleSelection(item.url)
+                } label: {
+                    fileGridCard(item, showSelectionMark: true)
+                }
+                .buttonStyle(CardPressButtonStyle())
+            } else {
+                NavigationLink {
+                    VolumeReaderView(
+                        volumes: volumeURLs,
+                        startIndex: volumeIndexByURL[item.url] ?? 0,
+                        resumeAtSaved: autoResumeEnabled && history.hasResumableProgress(for: item.url)
+                    )
+                } label: {
+                    fileGridCard(item, showSelectionMark: false)
+                }
+                .buttonStyle(CardPressButtonStyle())
+                .contextMenu {
+                    fileActions(item)
+                }
+            }
+        }
+        .opacity(revealRows ? 1 : 0)
+        .scaleEffect(revealRows ? 1 : 0.94)
+        .animation(
+            motionActive
+                ? .spring(response: 0.42, dampingFraction: 0.86).delay(Double(min(index, 10)) * 0.028)
+                : nil,
+            value: revealRows
+        )
+    }
+
+    private var cardStroke: Color {
+        colorScheme == .dark ? Color.white.opacity(0.10) : Color.white.opacity(0.55)
+    }
+
+    private var cardShadow: Color {
+        Color.black.opacity(colorScheme == .dark ? 0.22 : 0.07)
+    }
+
+    private func directoryCard(_ item: FolderItem) -> some View {
+        HStack(spacing: 13) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [
+                                personalization.accentColor.opacity(0.22),
+                                personalization.accentSecondaryColor.opacity(0.12)
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                    .frame(width: 52, height: 52)
+                Image(systemName: "folder.fill")
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(personalization.accentColor)
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(item.name)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(2)
+                    .truncationMode(.middle)
+                Text("文件夹 · 点击进入")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Spacer(minLength: 4)
+
+            Image(systemName: "chevron.right")
+                .font(.caption.weight(.bold))
+                .foregroundStyle(.tertiary)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .strokeBorder(cardStroke, lineWidth: 0.8)
+        )
+        .shadow(color: cardShadow, radius: 9, y: 4)
+        .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+    }
+
+    private func fileCard(_ item: FolderItem, showSelectionMark: Bool) -> some View {
+        let record = history.record(for: item.url)
+        let isRead = (record?.markedRead ?? false) || ((record?.percent ?? 0) >= 100)
+        let selected = selectedURLs.contains(item.url)
+
+        return HStack(spacing: 13) {
+            if showSelectionMark {
+                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                    .font(.title3)
+                    .foregroundStyle(selected ? personalization.accentColor : Color.secondary)
+                    .transition(.scale.combined(with: .opacity))
+            }
+
+            CoverThumbnail(url: item.url, kind: item.kind, width: 64, height: 88, cornerRadius: 12)
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text(item.name)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(2)
+                    .truncationMode(.middle)
+                    .multilineTextAlignment(.leading)
+
+                HStack(spacing: 6) {
+                    Text(item.kind.typeLabel)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(Color.primary.opacity(0.07), in: Capsule())
+
+                    if let record {
+                        if isRead {
+                            Label("已读", systemImage: "checkmark.circle.fill")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.green)
+                        } else {
+                            Label("在读 \(record.percent)%", systemImage: "book.fill")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(personalization.accentColor)
+                                .contentTransition(.numericText())
+                        }
+                    } else {
+                        Text("未读")
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                if let record {
+                    PillProgressBar(
+                        progress: Double(record.percent) / 100.0,
+                        tint: personalization.accentColor,
+                        secondary: personalization.accentSecondaryColor,
+                        height: 5
+                    )
+                    Text(isRead ? "已经读完" : "第 \(min(record.index + 1, max(record.total, 1))) / \(max(record.total, 1)) 页")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text("还没有开始阅读")
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                }
+            }
+
+            Spacer(minLength: 2)
+
+            Image(systemName: showSelectionMark && selected ? "checkmark.circle.fill" : "chevron.right")
+                .font(.caption.weight(.bold))
+                .foregroundStyle(showSelectionMark && selected ? personalization.accentColor : Color.secondary.opacity(0.55))
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .strokeBorder(
+                    showSelectionMark && selected
+                        ? personalization.accentColor.opacity(0.65)
+                        : cardStroke,
+                    lineWidth: showSelectionMark && selected ? 1.5 : 0.8
+                )
+        )
+        .shadow(color: cardShadow, radius: 10, y: 4)
+        .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+    }
+
+    private func directoryGridCard(_ item: FolderItem) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [
+                                personalization.accentColor.opacity(0.24),
+                                personalization.accentSecondaryColor.opacity(0.12)
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                Image(systemName: "folder.fill")
+                    .font(.system(size: 34, weight: .semibold))
+                    .foregroundStyle(personalization.accentColor)
+            }
+            .aspectRatio(3.0 / 4.0, contentMode: .fit)
+
+            Text(item.name)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.primary)
+                .lineLimit(2)
+                .truncationMode(.middle)
+                .multilineTextAlignment(.leading)
+
+            Text("文件夹")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+        }
+        .padding(8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .strokeBorder(cardStroke, lineWidth: 0.8)
+        )
+        .shadow(color: cardShadow, radius: 8, y: 4)
+        .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+
+    private func fileGridCard(_ item: FolderItem, showSelectionMark: Bool) -> some View {
+        let record = history.record(for: item.url)
+        let isRead = (record?.markedRead ?? false) || ((record?.percent ?? 0) >= 100)
+        let selected = selectedURLs.contains(item.url)
+
+        return VStack(alignment: .leading, spacing: 7) {
+            ZStack(alignment: .topTrailing) {
+                CoverThumbnail(url: item.url, kind: item.kind, width: nil, height: nil, cornerRadius: 14)
+
+                if showSelectionMark || selected {
+                    Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                        .font(.title3)
+                        .foregroundStyle(selected ? Color.white : Color.white.opacity(0.92))
+                        .background(
+                            Circle()
+                                .fill(selected ? personalization.accentColor : Color.black.opacity(0.36))
+                                .frame(width: 22, height: 22)
+                        )
+                        .padding(7)
+                        .transition(.scale.combined(with: .opacity))
+                } else if isRead {
+                    Image(systemName: "checkmark.seal.fill")
+                        .font(.footnote.weight(.bold))
+                        .foregroundStyle(.green)
+                        .padding(7)
+                        .background(.ultraThinMaterial, in: Circle())
+                        .padding(6)
+                }
+            }
+
+            Text(item.name)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.primary)
+                .lineLimit(2)
+                .truncationMode(.middle)
+                .multilineTextAlignment(.leading)
+
+            if let record {
+                PillProgressBar(
+                    progress: Double(record.percent) / 100.0,
+                    tint: personalization.accentColor,
+                    secondary: personalization.accentSecondaryColor,
+                    height: 4
+                )
+                HStack {
+                    Text(item.kind.typeLabel)
+                    Spacer()
+                    Text(isRead ? "已读" : "\(record.percent)%")
+                        .monospacedDigit()
+                        .foregroundStyle(isRead ? Color.green : personalization.accentColor)
+                }
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.secondary)
+            } else {
+                HStack {
+                    Text(item.kind.typeLabel)
+                    Spacer()
+                    Text("未读")
+                }
+                .font(.caption2)
+                .foregroundStyle(.tertiary)
+            }
+        }
+        .padding(8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .strokeBorder(
+                    showSelectionMark && selected
+                        ? personalization.accentColor.opacity(0.65)
+                        : cardStroke,
+                    lineWidth: showSelectionMark && selected ? 1.5 : 0.8
+                )
+        )
+        .shadow(color: cardShadow, radius: 8, y: 4)
+        .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 
     private var selectionBar: some View {
@@ -293,63 +883,30 @@ struct FolderView: View {
         }
     }
 
-    private func fileRow(_ item: FolderItem, showSelectionMark: Bool) -> some View {
-        HStack(spacing: 12) {
-            if showSelectionMark {
-                Image(systemName: selectedURLs.contains(item.url) ? "checkmark.circle.fill" : "circle")
-                    .font(.title3)
-                    .foregroundStyle(selectedURLs.contains(item.url) ? Color.accentColor : Color.secondary)
-            }
-
-            if settings.showListCovers {
-                CoverThumbnail(url: item.url, kind: item.kind)
-            }
-
-            VStack(alignment: .leading, spacing: 5) {
-                Text(item.name)
-                    .font(.body)
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-
-                if settings.showProgressInList, let record = history.record(for: item.url) {
-                    Text("\(record.percent)%")
-                        .font(.footnote.monospacedDigit())
-                        .foregroundStyle(.secondary)
-
-                    ProgressView(value: Double(record.percent), total: 100)
-                        .progressViewStyle(.linear)
-                        .tint(progressTint)
-                } else {
-                    Text(item.kind.typeLabel)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-            }
-
-            Spacer(minLength: 0)
-        }
-        .padding(.vertical, 3)
-        .contentShape(Rectangle())
-    }
-
     // MARK: - 选择与批量操作
 
     private func startSelection() {
         selectedURLs.removeAll()
-        isSelecting = true
+        withAnimation(motionActive ? .spring(response: 0.32, dampingFraction: 0.82) : nil) {
+            isSelecting = true
+        }
+        replayReveal()
     }
 
     private func finishSelection() {
-        isSelecting = false
+        withAnimation(motionActive ? .spring(response: 0.32, dampingFraction: 0.82) : nil) {
+            isSelecting = false
+        }
         selectedURLs.removeAll()
     }
 
     private func toggleSelection(_ target: URL) {
-        if selectedURLs.contains(target) {
-            selectedURLs.remove(target)
-        } else {
-            selectedURLs.insert(target)
+        withAnimation(motionActive ? .spring(response: 0.26, dampingFraction: 0.8) : nil) {
+            if selectedURLs.contains(target) {
+                selectedURLs.remove(target)
+            } else {
+                selectedURLs.insert(target)
+            }
         }
     }
 
@@ -383,6 +940,15 @@ struct FolderView: View {
         )
     }
 
+    // MARK: - 入场动画
+
+    private func replayReveal() {
+        revealRows = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.035) {
+            revealRows = true
+        }
+    }
+
     // MARK: - 读取目录
 
     /// 目录枚举和子文件夹探测放到后台线程，并带短时缓存；同时预先算好可阅读卷列表与索引。
@@ -391,6 +957,7 @@ struct FolderView: View {
         selectedURLs.removeAll()
         searchText = ""
         filter = .all
+        revealRows = false
 
         let folder = url
         let scanTask = Task.detached(priority: .userInitiated) {
@@ -413,35 +980,86 @@ struct FolderView: View {
             indices[itemURL] = index
         }
         volumeIndexByURL = indices
+        replayReveal()
     }
 }
 
 struct CoverThumbnail: View {
     let url: URL
     let kind: FolderItemKind
+    let width: CGFloat?
+    let height: CGFloat?
+    let cornerRadius: CGFloat
 
     @EnvironmentObject private var covers: CoverStore
+    @EnvironmentObject private var personalization: AppPersonalization
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var image: UIImage?
+
+    init(
+        url: URL,
+        kind: FolderItemKind,
+        width: CGFloat? = 46,
+        height: CGFloat? = 62,
+        cornerRadius: CGFloat = 6
+    ) {
+        self.url = url
+        self.kind = kind
+        self.width = width
+        self.height = height
+        self.cornerRadius = cornerRadius
+    }
+
+    private var shimmerActive: Bool {
+        personalization.motionEnabled && !reduceMotion
+    }
 
     var body: some View {
         Group {
+            if let width, let height {
+                artwork
+                    .frame(width: width, height: height)
+            } else {
+                artwork
+                    .aspectRatio(3.0 / 4.0, contentMode: .fit)
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.7)
+        )
+        .shadow(color: Color.black.opacity(0.18), radius: 5, y: 2)
+        .task(id: url) {
+            let loaded = await covers.cover(for: url)
+            withAnimation(.easeInOut(duration: 0.22)) {
+                image = loaded
+            }
+        }
+    }
+
+    private var artwork: some View {
+        ZStack {
             if let image {
                 Image(uiImage: image)
                     .resizable()
                     .scaledToFill()
+                    .transition(.opacity.combined(with: .scale(scale: 1.03)))
             } else {
-                ZStack {
-                    Color(.secondarySystemFill)
-                    Image(systemName: kind.placeholderIcon)
-                        .font(.title3)
-                        .foregroundStyle(.secondary)
-                }
+                LinearGradient(
+                    colors: [
+                        Color(.secondarySystemFill),
+                        Color(.tertiarySystemFill)
+                    ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+                Image(systemName: kind.placeholderIcon)
+                    .font(.title3)
+                    .foregroundStyle(.secondary)
             }
         }
-        .frame(width: 46, height: 62)
-        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-        .task(id: url) {
-            image = await covers.cover(for: url)
-        }
+        .clipped()
+        .shimmering(active: image == nil && shimmerActive)
     }
 }

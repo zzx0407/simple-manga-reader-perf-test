@@ -12,6 +12,8 @@ struct VerticalReaderView: View {
     @EnvironmentObject private var settings: ReaderSettings
     @EnvironmentObject private var history: ReadingHistoryStore
     @EnvironmentObject private var bookmarks: BookmarkStore
+    @EnvironmentObject private var personalization: AppPersonalization
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var night = NightReadingStore.shared
 
     @State private var currentPage: Int
@@ -40,7 +42,7 @@ struct VerticalReaderView: View {
 
     var body: some View {
         ZStack {
-            Color.black.ignoresSafeArea()
+            personalization.readerCanvas.color.ignoresSafeArea()
 
             if source.pageCount > 0 {
                 VerticalScrollView(
@@ -51,8 +53,13 @@ struct VerticalReaderView: View {
                     autoCrop: settings.autoCropEnabled,
                     smoothing: settings.smoothingEnabled,
                     preloadPages: settings.preloadPages,
+                    backgroundColor: personalization.readerCanvas.uiColor,
+                    placeholderColor: personalization.readerCanvas.placeholderColor,
                     onTap: {
-                        withAnimation(.easeInOut(duration: 0.18)) {
+                        let animation: Animation = personalization.motionEnabled && !reduceMotion
+                            ? .spring(response: 0.34, dampingFraction: 0.84)
+                            : .easeInOut(duration: 0.18)
+                        withAnimation(animation) {
                             controlsHidden.toggle()
                         }
                     }
@@ -71,11 +78,12 @@ struct VerticalReaderView: View {
                 VStack {
                     Spacer()
                     bottomBar
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
                 .transition(.opacity)
             }
         }
-        .background(Color.black)
+        .background(personalization.readerCanvas.color)
         .onChange(of: currentPage) { _, newValue in
             history.update(key: documentKey, index: newValue, total: source.pageCount)
         }
@@ -177,6 +185,8 @@ private struct VerticalScrollView: UIViewRepresentable {
     let autoCrop: Bool
     let smoothing: Bool
     let preloadPages: Int
+    let backgroundColor: UIColor
+    let placeholderColor: UIColor
     let onTap: () -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -185,7 +195,7 @@ private struct VerticalScrollView: UIViewRepresentable {
 
     func makeUIView(context: Context) -> VerticalScrollContainer {
         let scrollView = VerticalScrollContainer()
-        scrollView.backgroundColor = .black
+        scrollView.backgroundColor = backgroundColor
         scrollView.showsVerticalScrollIndicator = false
         scrollView.showsHorizontalScrollIndicator = false
         scrollView.alwaysBounceVertical = true
@@ -246,6 +256,9 @@ private struct VerticalScrollView: UIViewRepresentable {
 
         func update(parent: VerticalScrollView) {
             self.parent = parent
+            if let scrollView, scrollView.backgroundColor != parent.backgroundColor {
+                scrollView.backgroundColor = parent.backgroundColor
+            }
             syncLayoutIfNeeded()
         }
 
@@ -329,7 +342,7 @@ private struct VerticalScrollView: UIViewRepresentable {
             defaultHeight = max(viewportWidth * 1.45, 1)
             pageHeights = Array(repeating: defaultHeight, count: count)
             pageOrigins = Array(repeating: 0, count: count)
-            let placeholderColor = UIColor(white: 0.07, alpha: 1)
+            let placeholderColor = parent.placeholderColor
             for page in 0..<count {
                 let imageView = UIImageView()
                 imageView.backgroundColor = placeholderColor

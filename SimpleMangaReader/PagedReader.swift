@@ -30,6 +30,8 @@ struct PagedReader: View {
     @EnvironmentObject private var settings: ReaderSettings
     @EnvironmentObject private var history: ReadingHistoryStore
     @EnvironmentObject private var bookmarks: BookmarkStore
+    @EnvironmentObject private var personalization: AppPersonalization
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var night = NightReadingStore.shared
     @Environment(\.scenePhase) private var scenePhase
 
@@ -61,6 +63,9 @@ struct PagedReader: View {
     @State private var resumeBannerDismissed = false
     @State private var zoomRequest: ZoomRequest?
     @State private var showBookmarks = false
+    @State private var pageBadgeVisible = false
+    @State private var pageBadgeText = ""
+    @State private var pageBadgeTask: Task<Void, Never>?
 
     @StateObject private var volumeKeys = VolumeKeyController()
 
@@ -169,6 +174,9 @@ struct PagedReader: View {
 
     var body: some View {
         ZStack {
+            personalization.readerCanvas.color
+                .ignoresSafeArea()
+
             if isVerticalMode {
                 VerticalReaderView(
                     source: source,
@@ -199,7 +207,7 @@ struct PagedReader: View {
                     .zIndex(5)
             }
         }
-        .background(Color.black)
+        .background(personalization.readerCanvas.color)
         .task(id: settingsKey) {
             await prepareForDisplay()
         }
@@ -215,6 +223,7 @@ struct PagedReader: View {
             if images[newSlot] == nil {
                 ensureFastLoaded(newSlot)
             }
+            showPageBadge(for: newSlot)
         }
         .onChange(of: settings.volumeKeysEnabled) { _, enabled in
             configureVolumeKeys(enabled && !isVerticalMode && scenePhase == .active)
@@ -247,6 +256,7 @@ struct PagedReader: View {
         .onDisappear {
             volumeKeys.stop()
             cancelThumbnailPrefetch()
+            pageBadgeTask?.cancel()
         }
         .sheet(isPresented: $showBookmarks) {
             BookmarksSheet(
@@ -275,7 +285,8 @@ struct PagedReader: View {
                     onReachStart: onReachStart,
                     doubleTapZoomEnabled: settings.doubleTapZoomEnabled,
                     pinchZoomEnabled: settings.pinchZoomEnabled,
-                    animatePaging: !isScrubbing,
+                    animatePaging: !isScrubbing && personalization.smoothPageTurn,
+                    backgroundColor: personalization.readerCanvas.uiColor,
                     onTapZone: { zone in
                         handleTapZone(zone)
                     },
@@ -310,11 +321,59 @@ struct PagedReader: View {
                     if let target = resumeTarget {
                         resumeButton(target: target)
                             .padding(.top, 10)
+                            .transition(.move(edge: .top).combined(with: .opacity))
                     }
                     Spacer()
                     bottomBar
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
                 .transition(.opacity)
+            }
+
+            if pageBadgeVisible, slotCount > 0 {
+                VStack {
+                    Text(pageBadgeText)
+                        .font(.caption.weight(.bold).monospacedDigit())
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 13)
+                        .padding(.vertical, 7)
+                        .liquidGlass(cornerRadius: 15, variant: .clear, fallbackDark: true)
+                    Spacer()
+                }
+                .padding(.top, 12)
+                .transition(.move(edge: .top).combined(with: .opacity))
+                .allowsHitTesting(false)
+            }
+        }
+        .animation(
+            personalization.motionEnabled && !reduceMotion
+                ? .spring(response: 0.34, dampingFraction: 0.84)
+                : .easeInOut(duration: 0.18),
+            value: pageBadgeVisible
+        )
+    }
+
+    private func showPageBadge(for slot: Int) {
+        guard slot >= 0, slot < slots.count else { return }
+        let pages = slots[slot]
+        if pages.count == 1 {
+            pageBadgeText = "第 \(pages[0] + 1) / \(source.pageCount) 页"
+        } else {
+            pageBadgeText = "第 \(pages[0] + 1)–\(pages[1] + 1) / \(source.pageCount) 页"
+        }
+        withAnimation(
+            personalization.motionEnabled && !reduceMotion
+                ? .spring(response: 0.32, dampingFraction: 0.82)
+                : .easeInOut(duration: 0.18)
+        ) {
+            pageBadgeVisible = true
+        }
+        pageBadgeTask?.cancel()
+        pageBadgeTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 1_250_000_000)
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.22)) {
+                pageBadgeVisible = false
             }
         }
     }
@@ -346,10 +405,20 @@ struct PagedReader: View {
             .foregroundStyle(.white)
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
-            .background(Color.accentColor.opacity(0.95), in: Capsule())
+            .background(
+                LinearGradient(
+                    colors: [
+                        personalization.accentColor,
+                        personalization.accentSecondaryColor.opacity(0.88)
+                    ],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                ),
+                in: Capsule()
+            )
             .shadow(color: .black.opacity(0.45), radius: 8, y: 3)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(CardPressButtonStyle())
     }
 
     // MARK: - 底部栏
@@ -392,6 +461,8 @@ struct PagedReader: View {
                     } label: {
                         Image(systemName: isCurrentBookmarked ? "bookmark.fill" : "bookmark")
                             .foregroundStyle(isCurrentBookmarked ? Color.orange : Color.white)
+                            .scaleEffect(isCurrentBookmarked ? 1.12 : 1)
+                            .animation(.spring(response: 0.3, dampingFraction: 0.62), value: isCurrentBookmarked)
                     }
                     .accessibilityLabel(isCurrentBookmarked ? "取消书签" : "添加书签")
 
@@ -407,6 +478,8 @@ struct PagedReader: View {
                 Text(pageLabelText)
                     .font(.footnote.monospacedDigit())
                     .foregroundStyle(.white)
+                    .contentTransition(.numericText())
+                    .animation(.snappy(duration: 0.22), value: displaySlot)
 
                 if settings.verticalScrollEnabled {
                     Button {
@@ -442,7 +515,7 @@ struct PagedReader: View {
                         }
                     }
                 )
-                .tint(.white)
+                .tint(personalization.accentSecondaryColor)
                 // 日漫从右往左：第 1 页在最右，越往左页数越大
                 .rotationEffect(.degrees(180))
             }
@@ -573,7 +646,10 @@ struct PagedReader: View {
 
     private func setControlsHidden(_ hidden: Bool) {
         guard controlsHidden != hidden else { return }
-        withAnimation(.easeInOut(duration: 0.18)) {
+        let animation: Animation = personalization.motionEnabled && !reduceMotion
+            ? .spring(response: 0.34, dampingFraction: 0.84)
+            : .easeInOut(duration: 0.18)
+        withAnimation(animation) {
             controlsHidden = hidden
         }
     }
@@ -610,14 +686,24 @@ struct PagedReader: View {
     // MARK: - 纵向模式 / 双页拼页切换
 
     private func switchToVertical() {
-        controlsHidden = false
-        isVerticalMode = true
+        let animation: Animation? = personalization.motionEnabled && !reduceMotion
+            ? .spring(response: 0.36, dampingFraction: 0.86)
+            : nil
+        withAnimation(animation) {
+            controlsHidden = false
+            isVerticalMode = true
+        }
     }
 
     private func switchBackToPaged(rawPage: Int) {
         let clampedRaw = min(max(rawPage, 0), max(source.pageCount - 1, 0))
         let targetSlot = slotIndex(forRaw: clampedRaw, in: slots)
-        isVerticalMode = false
+        let animation: Animation? = personalization.motionEnabled && !reduceMotion
+            ? .spring(response: 0.36, dampingFraction: 0.86)
+            : nil
+        withAnimation(animation) {
+            isVerticalMode = false
+        }
         resumeBannerDismissed = true
         if targetSlot != currentSlot {
             currentSlot = targetSlot

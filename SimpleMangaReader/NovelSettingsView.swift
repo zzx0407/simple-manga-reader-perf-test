@@ -56,12 +56,14 @@ struct NovelSettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
+                AppearanceSettingsSection()
+
                 NightReadingSettingsSection()
 
                 Section {
                     Toggle("液态玻璃效果", isOn: $liquidGlassEnabled)
                 } header: {
-                    Text("外观")
+                    Text("玻璃质感")
                 } footer: {
                     Text("开启后使用 iOS 26 的 Liquid Glass，并跟随系统「透明 / 色调」设置；关闭后回退为普通半透明外观。系统导航栏和菜单由系统控制，不受此开关影响。")
                 }
@@ -231,6 +233,7 @@ struct NovelSettingsView: View {
 
 struct NovelSettingsButton: View {
     @EnvironmentObject private var settings: NovelSettingsStore
+    @EnvironmentObject private var personalization: AppPersonalization
     @State private var showSettings = false
 
     var body: some View {
@@ -242,6 +245,7 @@ struct NovelSettingsButton: View {
         .sheet(isPresented: $showSettings) {
             NovelSettingsView()
                 .environmentObject(settings)
+                .environmentObject(personalization)
         }
     }
 }

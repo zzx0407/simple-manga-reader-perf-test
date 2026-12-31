@@ -35,6 +35,9 @@ PY
 echo "LABEL=$LABEL"
 echo "BUILD_IPA=$BUILD_IPA"
 
+stage() { echo "==== PERF_STAGE $(date -u '+%H:%M:%S') $* ===="; }
+stage "trigger parsed"
+
 # 记录测试/构建各阶段状态
 RESULT_FILE="$ROOT/perf/${LABEL}.json"
 FAIL_FILE="$ROOT/perf/failure-${LABEL}.txt"
@@ -52,43 +55,54 @@ finish_and_push() {
   git add -A -- . ':(exclude).github' ':(exclude).perf-trigger' 2>/dev/null || git add -A
   if ! git diff --cached --quiet; then
     git commit -m "perf-ci: ${LABEL} [skip ci]" || true
-    git push origin HEAD:main || true
+    if ! git push origin HEAD:main; then
+      git fetch origin main || true
+      git rebase origin/main || true
+      git push origin HEAD:main || true
+    fi
   fi
   exit "$rc"
 }
 
-# 1) 下载并同步源码快照（不覆盖工作流文件）
-if ! curl -fsSL "$URL" -o "$ZIPFILE"; then
-  echo "source download failed" > "$FAIL_FILE"
-  finish_and_push 1
-fi
-if ! unzip -q "$ZIPFILE" -d "$SRC"; then
-  echo "source unzip failed" > "$FAIL_FILE"
-  finish_and_push 1
-fi
-
-# 如果 zip 只有一个顶层目录，进入该目录
-TOP_DIR="$SRC"
-if [ "$(find "$SRC" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')" = "1" ] && [ -d "$(find "$SRC" -mindepth 1 -maxdepth 1 | head -1)" ]; then
-  FIRST="$(find "$SRC" -mindepth 1 -maxdepth 1 | head -1)"
-  if [ ! -f "$FIRST/project.yml" ]; then
-    TOP_DIR="$FIRST"
-  fi
-fi
-
-rsync -a --delete \
-  --exclude '.github' --exclude '.perf-trigger' --exclude 'perf' --exclude '.git' \
-  "$TOP_DIR/" "$ROOT/" || {
-    tail -200 "$WORK/rsync.log" 2>/dev/null > "$FAIL_FILE" || echo "rsync failed" > "$FAIL_FILE"
+# 1) 可选：下载并同步源码快照。仓库已包含当前源码时 URL 留空，直接使用签出的代码。
+stage "source snapshot"
+if [ -n "$URL" ]; then
+  if ! curl -fsSL --retry 5 --retry-all-errors --retry-delay 3 "$URL" -o "$ZIPFILE"; then
+    echo "source download failed" > "$FAIL_FILE"
     finish_and_push 1
-  }
+  fi
+  if ! unzip -q "$ZIPFILE" -d "$SRC"; then
+    echo "source unzip failed" > "$FAIL_FILE"
+    finish_and_push 1
+  fi
+
+  # 如果 zip 只有一个顶层目录，进入该目录
+  TOP_DIR="$SRC"
+  if [ "$(find "$SRC" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')" = "1" ] && [ -d "$(find "$SRC" -mindepth 1 -maxdepth 1 | head -1)" ]; then
+    FIRST="$(find "$SRC" -mindepth 1 -maxdepth 1 | head -1)"
+    if [ ! -f "$FIRST/project.yml" ]; then
+      TOP_DIR="$FIRST"
+    fi
+  fi
+
+  rsync -a --delete \
+    --exclude '.github' --exclude '.perf-trigger' --exclude 'perf' --exclude '.git' \
+    "$TOP_DIR/" "$ROOT/" || {
+      tail -200 "$WORK/rsync.log" 2>/dev/null > "$FAIL_FILE" || echo "rsync failed" > "$FAIL_FILE"
+      finish_and_push 1
+    }
+else
+  echo "using source tree checked out from repository"
+fi
 
 # 2) 生成图标与 Xcode 工程
+stage "generate icon"
 if ! python3 tools/make_icon.py SimpleMangaReader/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png > "$WORK/icon.log" 2>&1; then
   tail -100 "$WORK/icon.log" > "$FAIL_FILE"
   finish_and_push 1
 fi
 
+stage "xcodegen generate"
 if ! xcodegen generate > "$WORK/xcodegen.log" 2>&1; then
   tail -100 "$WORK/xcodegen.log" > "$FAIL_FILE"
   finish_and_push 1
@@ -154,6 +168,7 @@ PY
   fi
 fi
 echo "SIMULATOR_UDID=$UDID"
+stage "xcodebuild test start"
 
 xcodebuild test \
   -project SimpleMangaReader.xcodeproj \
@@ -162,8 +177,9 @@ xcodebuild test \
   -destination "platform=iOS Simulator,id=$UDID" \
   -derivedDataPath build-test \
   CODE_SIGNING_ALLOWED=NO \
-  > "$WORK/test.log" 2>&1
-TEST_RC=$?
+  2>&1 | tee "$WORK/test.log"
+TEST_RC=${PIPESTATUS[0]}
+stage "xcodebuild test finished rc=$TEST_RC"
 
 if [ "$TEST_RC" -ne 0 ]; then
   {
@@ -201,6 +217,7 @@ fi
 
 # 4) 可选：构建未签名 IPA 并发布到测试仓库 Release
 if [ "$BUILD_IPA" = "1" ]; then
+  stage "xcodebuild release build start"
   xcodebuild \
     -project SimpleMangaReader.xcodeproj \
     -scheme SimpleMangaReader \
@@ -211,8 +228,9 @@ if [ "$BUILD_IPA" = "1" ]; then
     CODE_SIGN_IDENTITY="" \
     CODE_SIGNING_REQUIRED=NO \
     CODE_SIGNING_ALLOWED=NO \
-    build > "$WORK/build.log" 2>&1
-  BUILD_RC=$?
+    build 2>&1 | tee "$WORK/build.log"
+  BUILD_RC=${PIPESTATUS[0]}
+  stage "xcodebuild release build finished rc=$BUILD_RC"
   if [ "$BUILD_RC" -ne 0 ]; then
     {
       echo "xcodebuild release failed (rc=$BUILD_RC)"
@@ -221,6 +239,7 @@ if [ "$BUILD_IPA" = "1" ]; then
     } > "$FAIL_FILE"
     finish_and_push 1
   fi
+  stage "package unsigned IPA"
   rm -rf Payload SimpleMangaReader-unsigned.ipa
   mkdir -p Payload
   cp -R build-release/Build/Products/Release-iphoneos/SimpleMangaReader.app Payload/
@@ -228,13 +247,36 @@ if [ "$BUILD_IPA" = "1" ]; then
   ls -lh SimpleMangaReader-unsigned.ipa
   if command -v gh >/dev/null 2>&1 && [ -n "${GH_TOKEN:-}" ]; then
     TAG="perf-${LABEL}"
-    gh release delete "$TAG" --yes --cleanup-tag >/dev/null 2>&1 || true
-    gh release create "$TAG" SimpleMangaReader-unsigned.ipa \
-      --title "简易阅读性能测试版 ${LABEL}" \
-      --notes "性能测试版构建（${LABEL}）。Bundle ID：com.zzx.simplemangareader.perftest；未签名 IPA，需自签安装。性能数据见仓库 perf/${LABEL}.json。" > "$WORK/release.log" 2>&1 || {
+    TITLE="简易阅读测试版 v3.4.0（${LABEL}）"
+    NOTES="$(printf '%s\n' \
+      "简易阅读测试版 v3.4.0（${LABEL}）" \
+      "" \
+      "基于 v3.4.0 界面个性化与动效改动构建的未签名测试包，Bundle ID：com.zzx.simplemangareader.perftest，可与正式版 v3.2.0 并行安装。" \
+      "" \
+      "本版主要改动：" \
+      "- 新增六套主题色、三种外观模式、两种书库布局" \
+      "- 新增书库概览头部、最近阅读卡片、四种阅读画布与多项界面动效" \
+      "- 新增平滑翻页开关，并支持一键关闭动态效果" \
+      "" \
+      "安装说明：" \
+      "- 系统要求 iOS 17.0 及以上" \
+      "- 本包未签名，需使用 AltStore、SideStore 或 Sideloadly 等工具自签安装")"
+    if gh release view "$TAG" >/dev/null 2>&1; then
+      {
+        gh release edit "$TAG" --title "$TITLE" --notes "$NOTES" &&
+        gh release upload "$TAG" SimpleMangaReader-unsigned.ipa --clobber
+      } > "$WORK/release.log" 2>&1 || {
         tail -100 "$WORK/release.log" > "$FAIL_FILE"
         finish_and_push 1
       }
+    else
+      gh release create "$TAG" SimpleMangaReader-unsigned.ipa \
+        --title "$TITLE" \
+        --notes "$NOTES" > "$WORK/release.log" 2>&1 || {
+          tail -100 "$WORK/release.log" > "$FAIL_FILE"
+          finish_and_push 1
+        }
+    fi
   fi
 fi
 

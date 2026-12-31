@@ -52,8 +52,8 @@ final class CoverStore: ObservableObject {
                 return cached
             }
             let image = Self.makeCover(for: url)
-            if let image, let data = image.jpegData(compressionQuality: 0.82) {
-                try? data.write(to: cacheURL, options: .atomic)
+            if let image {
+                Self.writeDiskCacheInBackground(image, to: cacheURL)
             }
             return image
         }
@@ -169,6 +169,13 @@ final class CoverStore: ObservableObject {
             return nil
         }
         return data.isEmpty ? nil : data
+    }
+
+    nonisolated private static func writeDiskCacheInBackground(_ image: UIImage, to cacheURL: URL) {
+        Task.detached(priority: .utility) {
+            guard let data = image.jpegData(compressionQuality: 0.82) else { return }
+            try? data.write(to: cacheURL, options: .atomic)
+        }
     }
 
     nonisolated private static func downsampledImage(at url: URL, maxPixel: Int) -> UIImage? {

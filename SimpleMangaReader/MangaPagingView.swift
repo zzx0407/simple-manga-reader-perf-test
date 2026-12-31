@@ -32,6 +32,7 @@ struct MangaPagingView: UIViewRepresentable {
     let doubleTapZoomEnabled: Bool
     let pinchZoomEnabled: Bool
     let animatePaging: Bool
+    let backgroundColor: UIColor
     let onTapZone: (ReaderTapZone) -> Void
     let onZoomGesture: (CGPoint, CGFloat) -> Void
 
@@ -47,7 +48,7 @@ struct MangaPagingView: UIViewRepresentable {
         scrollView.alwaysBounceVertical = false
         scrollView.alwaysBounceHorizontal = true
         scrollView.bounces = true
-        scrollView.backgroundColor = .black
+        scrollView.backgroundColor = backgroundColor
         scrollView.contentInsetAdjustmentBehavior = .never
         scrollView.isDirectionalLockEnabled = true
         scrollView.delegate = context.coordinator
@@ -108,6 +109,13 @@ struct MangaPagingView: UIViewRepresentable {
             pinchRecognizer?.isEnabled = parent.pinchZoomEnabled
             let size = parent.size
             guard size.width > 0, size.height > 0, parent.pageCount > 0 else { return }
+
+            if scrollView.backgroundColor != parent.backgroundColor {
+                scrollView.backgroundColor = parent.backgroundColor
+                for view in pageViews.values {
+                    view.backgroundColor = parent.backgroundColor
+                }
+            }
 
             let layoutChanged = abs(size.width - lastSize.width) > 0.5
                 || abs(size.height - lastSize.height) > 0.5
@@ -192,7 +200,7 @@ struct MangaPagingView: UIViewRepresentable {
                 return existing
             }
             let view = UIImageView()
-            view.backgroundColor = .black
+            view.backgroundColor = parent.backgroundColor
             view.contentMode = .scaleAspectFit
             view.clipsToBounds = true
             view.frame = frame(for: page, size: size)

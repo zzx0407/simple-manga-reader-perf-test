@@ -1,0 +1,53 @@
+{
+  "checks": {
+    "autocrop_reasonable": true,
+    "hidden_cover_first": true,
+    "smooth_color_orientation": true,
+    "smooth_fits_viewport": true,
+    "sort_order_matches_legacy": true,
+    "zip_order_matches_legacy": true
+  },
+  "generated_at": "2026-12-31T11:17:21.208834+00:00",
+  "label": "v340-ui",
+  "metrics_ms": {
+    "autocrop_2400x3600": 64.93467489878337,
+    "collect_images_3000_files": 1044.0686543782551,
+    "collect_images_3000_files_legacy": 90789.59906101227,
+    "cover_load_imagefolder_800_files": 5490.246295928955,
+    "folder_scan_60x30_legacy": 81.45495255788167,
+    "folder_scan_60x30_legacy_full": 147.02868461608887,
+    "folder_scan_60x30_optimized_cache_hit": 0.1453995704650879,
+    "folder_scan_60x30_optimized_cold": 121.23195330301921,
+    "page_render_cold_plain_1600x2400": 353.3668667078018,
+    "page_render_cold_smooth_1600x2400": 506.1146467924118,
+    "page_render_first_large_3000x4500": 1583.9910507202148,
+    "page_render_repeat_smooth_1600x2400": 0.194321076075236,
+    "zip_extract_40_pages": 39.39064343770345,
+    "zip_unzip_40_pages_legacy": 620.2066739400228
+  },
+  "notes": {
+    "autocrop_rect": "162,157,2076,3286",
+    "color_left": "230,26,27",
+    "color_right": "25,26,230",
+    "cpu_count": "4",
+    "device": "iPhone / iOS 26.2",
+    "plain_size_0": "1406x2214",
+    "plain_size_1": "1406x2214",
+    "plain_size_2": "1406x2214",
+    "plain_size_3": "1406x2214",
+    "plain_size_4": "1406x2214",
+    "plain_size_5": "1406x2214",
+    "plain_size_6": "1406x2214",
+    "plain_size_7": "1406x2214",
+    "smooth_size_0": "1206x1899",
+    "smooth_size_1": "1206x1899",
+    "smooth_size_2": "1206x1899",
+    "smooth_size_3": "1206x1899",
+    "smooth_size_4": "1206x1899",
+    "smooth_size_5": "1206x1899",
+    "smooth_size_6": "1206x1899",
+    "smooth_size_7": "1206x1899",
+    "viewport": "1206x2622",
+    "zip_bytes": "872342"
+  }
+}

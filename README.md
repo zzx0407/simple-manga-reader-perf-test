@@ -4,11 +4,22 @@
 
 由原「简易漫画」升级而来：保留本地漫画阅读的全部功能，并加入本地 TXT / EPUB 小说阅读器。选择一个本地文件夹，书库会**原样保留目录结构**，不需要导入书库，也不依赖网络。
 
-> 当前测试版：**v3.3.0 (330) 性能优化测试版**，位于私有测试仓库 `zzx0407/simple-manga-reader-perf-test`；Bundle ID 为 `com.zzx.simplemangareader.perftest`，可与正式版 v3.2.0 并行安装。
+> 当前测试版：**v3.4.0 (340) 界面个性化与动效测试版**，位于公开测试仓库 `zzx0407/simple-manga-reader-perf-test`；Bundle ID 为 `com.zzx.simplemangareader.perftest`，可与正式版 v3.2.0 并行安装。
 >
 > 正式版源码与发布仍在 [zzx0407/simple-manga-reader](https://github.com/zzx0407/simple-manga-reader)。
 
 ## 功能
+
+### 界面个性化与动效（v3.4.0 新增）
+
+- **六套主题色**：琥珀暖阳、樱花绯红、海盐蓝、森林绿、暮光紫、石墨灰，可应用到书库头部、模式切换、筛选按钮、进度条和设置页实时预览。
+- **三种外观模式**：跟随系统 / 浅色 / 深色，可在漫画或小说设置里一键切换。
+- **两种书库布局**：卡片列表与封面网格；卡片显示类型、阅读状态、页码和进度条，网格突出封面与阅读进度。
+- **书库概览头部**：按时间问候并显示自定义称呼，实时统计当前书库的藏书、在读、已读数量，可一键关闭。
+- **最近阅读卡片**：自动挑出最近在读的一本漫画或小说，在书库顶部继续阅读。
+- **四种阅读画布**：午夜黑、墨海蓝、暖炭棕、深松绿，横屏翻页、纵向滚动和加载占位色同步变化。
+- **动效**：书库光晕背景缓慢漂移、列表/网格卡片依次弹性入场、筛选胶囊平滑切换、阅读控制栏弹簧显隐、页码轻提示与书签弹跳；支持一键关闭动态效果，并遵循系统「减弱动态效果」。
+- **平滑翻页开关**：可在设置中单独控制程序翻页时的滑动动画。
 
 ### 书库与格式
 
@@ -50,7 +61,7 @@
 - **控制中心**：iOS 18 及以上可把「夜间阅读」按钮添加到控制中心，点一下打开 App 并切换。
 - 系统级的夜览、降低白点值作用在整块屏幕上，App 无法直接调用；设置页里给出了手动开启路径，快捷指令里也可以使用系统自带的「设置夜览」「设置降低白点值」动作。
 
-### 画质与性能
+### 画质与流畅度
 
 - **自动裁剪白边和黑边**：逐边识别并裁掉四周纯白 / 纯黑等纯色空白边，单侧白边、单侧黑边或不同边颜色不同（例如左白右黑）都能处理，保留少量安全边距。
 - **高质量抗锯齿缩放**：缩小扫描页时使用 Lanczos 重采样，减轻网点摩尔纹。
@@ -65,10 +76,6 @@
 - **ZIP 快速解压**：只解压 ZIP 中的图片页，跳过系统垃圾文件与非图片条目，多线程并行解压；图片顺序仍按统一自然排序规则输出。
 - **自动裁剪优化**：分析用色彩空间复用，边缘检测改用指针扫描，减少数组分配与边界检查。
 - **进度条缩略图按需预取**：整本进度条缩略图只在控制栏显示、用户可能拖动进度条时后台生成，隐藏控制栏立即取消，避免和翻页/预加载抢 CPU。
-
-### 性能测试
-
-仓库内置 iOS 模拟器性能基准（`SimpleMangaReaderTests/PerformanceBenchmarks.swift`），覆盖大量图片的自然排序/收集、目录扫描与缓存命中、自动裁剪、页面冷渲染/平滑缩放/重复命中、图片文件夹封面加载、ZIP 解压，以及排序顺序、隐藏封面优先、颜色通道方向等正确性检查。基线数据与优化后数据保存在 `perf/*.json`。
 
 ### 界面与系统特性
 
@@ -88,7 +95,7 @@
 
 本仓库的 Release 提供**未签名 IPA**，需要自行签名后安装：
 
-1. 打开 [Releases](https://github.com/zzx0407/simple-manga-reader/releases/latest)，下载 `SimpleMangaReader-unsigned.ipa`。
+1. 打开 [Releases](https://github.com/zzx0407/simple-manga-reader-perf-test/releases/latest)，下载 `SimpleMangaReader-unsigned.ipa`。
 2. 使用 AltStore、SideStore、Sideloadly 等工具，使用自己的 Apple ID 签名安装。
 3. 首次打开后，点击右上角文件夹按钮，选择存放漫画或小说的文件夹即可。
 
@@ -106,7 +113,7 @@ xcodebuild -project SimpleMangaReader.xcodeproj -scheme SimpleMangaReader \
   -derivedDataPath build CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO build
 ```
 
-也可以直接推送到 GitHub `main` 分支，GitHub Actions 会自动构建未签名 IPA 并发布到 Releases。
+也可以更新 `.perf-trigger` 后推送到 GitHub `main` 分支，GitHub Actions 会自动构建未签名 IPA 并发布到 Releases。
 
 ## 目录结构
 
