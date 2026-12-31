@@ -33,10 +33,11 @@ jobs:
           xcodegen --version
 
       - name: Sync source snapshot
-        timeout-minutes: 5
+        timeout-minutes: 10
         run: |
+          set -euo pipefail
           URL="$(python3 -c "import json; print(json.load(open('.perf-trigger'))['url'])")"
-          curl -fsSL "$URL" -o /tmp/perf-src.zip
+          curl -fSL -4 --retry 8 --retry-all-errors --retry-delay 3 --connect-timeout 30 --max-time 120 "$URL" -o /tmp/perf-src.zip
           rm -rf /tmp/perf-src && mkdir -p /tmp/perf-src
           unzip -q /tmp/perf-src.zip -d /tmp/perf-src
           TOP=/tmp/perf-src
