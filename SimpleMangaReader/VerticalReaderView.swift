@@ -56,9 +56,9 @@ struct VerticalReaderView: View {
                     backgroundColor: personalization.readerCanvas.uiColor,
                     placeholderColor: personalization.readerCanvas.placeholderColor,
                     onTap: {
-                        let animation: Animation = personalization.motionEnabled && !reduceMotion
-                            ? .spring(response: 0.34, dampingFraction: 0.84)
-                            : .easeInOut(duration: 0.18)
+                        let animation: Animation? = personalization.motionEnabled && !reduceMotion
+                            ? .easeOut(duration: 0.16)
+                            : nil
                         withAnimation(animation) {
                             controlsHidden.toggle()
                         }
@@ -78,7 +78,7 @@ struct VerticalReaderView: View {
                 VStack {
                     Spacer()
                     bottomBar
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                        .transition(.opacity)
                 }
                 .transition(.opacity)
             }

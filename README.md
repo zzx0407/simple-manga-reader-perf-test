@@ -4,7 +4,7 @@
 
 由原「简易漫画」升级而来：保留本地漫画阅读的全部功能，并加入本地 TXT / EPUB 小说阅读器。选择一个本地文件夹，书库会**原样保留目录结构**，不需要导入书库，也不依赖网络。
 
-> 当前测试版：**v3.4.0 (340) 界面个性化与动效测试版**，位于公开测试仓库 `zzx0407/simple-manga-reader-perf-test`；Bundle ID 为 `com.zzx.simplemangareader.perftest`，可与正式版 v3.2.0 并行安装。
+> 当前测试版：**v3.4.0 (341) 界面个性化与动效测试版**，位于公开测试仓库 `zzx0407/simple-manga-reader-perf-test`；Bundle ID 为 `com.zzx.simplemangareader.perftest`，可与正式版 v3.2.0 并行安装。
 >
 > 正式版源码与发布仍在 [zzx0407/simple-manga-reader](https://github.com/zzx0407/simple-manga-reader)。
 

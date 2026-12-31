@@ -210,26 +210,54 @@ struct AuroraBackdrop: View {
             ZStack {
                 baseColor
                 Circle()
-                    .fill(accent.opacity(colorScheme == .dark ? 0.30 : 0.20))
+                    .fill(
+                        RadialGradient(
+                            colors: [
+                                accent.opacity(colorScheme == .dark ? 0.30 : 0.20),
+                                accent.opacity(0)
+                            ],
+                            center: .center,
+                            startRadius: 0,
+                            endRadius: width * 0.475
+                        )
+                    )
                     .frame(width: width * 0.95, height: width * 0.95)
-                    .blur(radius: 72)
                     .offset(x: drifting ? width * 0.28 : -width * 0.25,
                             y: drifting ? -height * 0.30 : -height * 0.16)
                 Circle()
-                    .fill(secondary.opacity(colorScheme == .dark ? 0.22 : 0.22))
+                    .fill(
+                        RadialGradient(
+                            colors: [
+                                secondary.opacity(0.22),
+                                secondary.opacity(0)
+                            ],
+                            center: .center,
+                            startRadius: 0,
+                            endRadius: width * 0.425
+                        )
+                    )
                     .frame(width: width * 0.85, height: width * 0.85)
-                    .blur(radius: 84)
                     .offset(x: drifting ? -width * 0.30 : width * 0.28,
                             y: drifting ? height * 0.32 : height * 0.16)
                 Circle()
-                    .fill(Color.white.opacity(colorScheme == .dark ? 0.035 : 0.30))
+                    .fill(
+                        RadialGradient(
+                            colors: [
+                                Color.white.opacity(colorScheme == .dark ? 0.035 : 0.30),
+                                Color.white.opacity(0)
+                            ],
+                            center: .center,
+                            startRadius: 0,
+                            endRadius: width * 0.35
+                        )
+                    )
                     .frame(width: width * 0.7, height: width * 0.7)
-                    .blur(radius: 60)
                     .offset(x: drifting ? width * 0.12 : -width * 0.12,
                             y: drifting ? height * 0.12 : -height * 0.08)
             }
             .frame(width: width, height: height)
             .clipped()
+            .allowsHitTesting(false)
             .onAppear {
                 guard animated else { return }
                 withAnimation(.easeInOut(duration: 9).repeatForever(autoreverses: true)) {
@@ -257,9 +285,8 @@ struct AuroraBackdrop: View {
 struct CardPressButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed ? 0.972 : 1)
-            .opacity(configuration.isPressed ? 0.94 : 1)
-            .animation(.spring(response: 0.28, dampingFraction: 0.74), value: configuration.isPressed)
+            .scaleEffect(configuration.isPressed ? 0.985 : 1)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
     }
 }
 
@@ -281,7 +308,7 @@ struct PillProgressBar: View {
                 Capsule()
                     .fill(LinearGradient(colors: [tint, secondary], startPoint: .leading, endPoint: .trailing))
                     .frame(width: max(clamped * proxy.size.width, clamped > 0 ? height : 0))
-                    .animation(.spring(response: 0.48, dampingFraction: 0.82), value: clamped)
+                    .animation(.easeOut(duration: 0.18), value: clamped)
             }
         }
         .frame(height: height)
@@ -309,7 +336,7 @@ struct ProgressRing: View {
                     style: StrokeStyle(lineWidth: lineWidth, lineCap: .round)
                 )
                 .rotationEffect(.degrees(-90))
-                .animation(.spring(response: 0.55, dampingFraction: 0.82), value: clamped)
+                .animation(.easeOut(duration: 0.18), value: clamped)
         }
     }
 }
@@ -342,7 +369,7 @@ struct LibraryStatTile: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 9)
         .frame(maxWidth: .infinity)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.7)
@@ -352,41 +379,20 @@ struct LibraryStatTile: View {
 
 struct ShimmerModifier: ViewModifier {
     let active: Bool
-    @State private var sweep = false
 
     func body(content: Content) -> some View {
         content
             .overlay {
                 if active {
-                    GeometryReader { geo in
-                        LinearGradient(
-                            colors: [.clear, .white.opacity(0.28), .clear],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        )
-                        .frame(width: max(geo.size.width * 0.7, 24))
-                        .offset(x: sweep ? geo.size.width + 10 : -geo.size.width * 0.7)
-                    }
+                    LinearGradient(
+                        colors: [.clear, .white.opacity(0.10), .clear],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
                     .allowsHitTesting(false)
                 }
             }
             .clipped()
-            .onAppear {
-                guard active else { return }
-                withAnimation(.linear(duration: 1.35).repeatForever(autoreverses: false)) {
-                    sweep = true
-                }
-            }
-            .onChange(of: active) { _, enabled in
-                if enabled {
-                    sweep = false
-                    withAnimation(.linear(duration: 1.35).repeatForever(autoreverses: false)) {
-                        sweep = true
-                    }
-                } else {
-                    sweep = false
-                }
-            }
     }
 }
 
@@ -410,9 +416,7 @@ struct AppearanceSettingsSection: View {
                 HStack(spacing: 12) {
                     ForEach(AppAccentTheme.allCases) { theme in
                         Button {
-                            withAnimation(.spring(response: 0.36, dampingFraction: 0.78)) {
-                                personalization.accent = theme
-                            }
+                            personalization.accent = theme
                         } label: {
                             VStack(spacing: 6) {
                                 ZStack {
@@ -469,9 +473,7 @@ struct AppearanceSettingsSection: View {
                 HStack(spacing: 12) {
                     ForEach(ReaderCanvasStyle.allCases) { canvas in
                         Button {
-                            withAnimation(.easeInOut(duration: 0.2)) {
-                                personalization.readerCanvas = canvas
-                            }
+                            personalization.readerCanvas = canvas
                         } label: {
                             VStack(spacing: 5) {
                                 ZStack {

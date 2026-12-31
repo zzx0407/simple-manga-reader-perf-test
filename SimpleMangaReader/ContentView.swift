@@ -29,11 +29,11 @@ struct ContentView: View {
     @EnvironmentObject private var history: ReadingHistoryStore
     @EnvironmentObject private var novelLibrary: NovelLibraryStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
 
     @State private var mode: AppLibraryMode = .manga
     @State private var showFolderPicker = false
     @State private var pickerMode: AppLibraryMode = .manga
-    @Namespace private var modeNamespace
 
     private var motionActive: Bool {
         personalization.motionEnabled && !reduceMotion
@@ -123,7 +123,6 @@ struct ContentView: View {
                         }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .transition(.opacity)
                 }
             }
             .toolbarBackground(.hidden, for: .navigationBar)
@@ -201,7 +200,7 @@ struct ContentView: View {
                         endPoint: .bottomTrailing
                     )
                 )
-                .shadow(color: personalization.accentColor.opacity(0.26), radius: 18, y: 8)
+                .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.26 : 0.12), radius: 12, y: 6)
 
             Circle()
                 .fill(Color.white.opacity(0.11))
@@ -249,8 +248,7 @@ struct ContentView: View {
         .padding(.horizontal, 16)
         .padding(.top, 4)
         .padding(.bottom, 8)
-        .animation(motionActive ? .spring(response: 0.42, dampingFraction: 0.82) : nil, value: mode)
-        .animation(motionActive ? .spring(response: 0.42, dampingFraction: 0.82) : nil, value: personalization.accent)
+        .animation(motionActive ? .easeOut(duration: 0.18) : nil, value: mode)
     }
 
     private func headerStat(icon: String, value: Int, label: String) -> some View {
@@ -278,9 +276,7 @@ struct ContentView: View {
             ForEach(AppLibraryMode.allCases) { item in
                 Button {
                     guard mode != item else { return }
-                    withAnimation(motionActive ? .spring(response: 0.36, dampingFraction: 0.78) : nil) {
-                        mode = item
-                    }
+                    mode = item
                 } label: {
                     HStack(spacing: 6) {
                         Image(systemName: item.icon)
@@ -292,21 +288,18 @@ struct ContentView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 9)
                     .background {
-                        if mode == item {
-                            Capsule()
-                                .fill(
-                                    LinearGradient(
-                                        colors: [
-                                            personalization.accentColor,
-                                            personalization.accentSecondaryColor.opacity(0.86)
-                                        ],
-                                        startPoint: .leading,
-                                        endPoint: .trailing
-                                    )
+                        Capsule()
+                            .fill(
+                                LinearGradient(
+                                    colors: [
+                                        personalization.accentColor,
+                                        personalization.accentSecondaryColor.opacity(0.86)
+                                    ],
+                                    startPoint: .leading,
+                                    endPoint: .trailing
                                 )
-                                .shadow(color: personalization.accentColor.opacity(0.26), radius: 6, y: 2)
-                                .matchedGeometryEffect(id: "library-mode-pill", in: modeNamespace)
-                        }
+                            )
+                            .opacity(mode == item ? 1 : 0)
                     }
                     .contentShape(Capsule())
                 }
@@ -314,8 +307,12 @@ struct ContentView: View {
             }
         }
         .padding(4)
-        .background(.regularMaterial, in: Capsule())
+        .background(
+            Color(.secondarySystemBackground).opacity(colorScheme == .dark ? 0.92 : 0.88),
+            in: Capsule()
+        )
         .overlay(Capsule().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.7))
+        .animation(motionActive ? .easeOut(duration: 0.16) : nil, value: mode)
         .padding(.horizontal, 16)
         .padding(.bottom, 6)
     }

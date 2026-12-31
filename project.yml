@@ -48,7 +48,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.zzx.simplemangareader.perftest
         PRODUCT_NAME: SimpleMangaReader
         MARKETING_VERSION: "3.4.0"
-        CURRENT_PROJECT_VERSION: "340"
+        CURRENT_PROJECT_VERSION: "341"
         GENERATE_INFOPLIST_FILE: NO
         TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
@@ -75,7 +75,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.zzx.simplemangareader.perftest.nightreading
         PRODUCT_NAME: SimpleMangaReaderControl
         MARKETING_VERSION: "3.4.0"
-        CURRENT_PROJECT_VERSION: "340"
+        CURRENT_PROJECT_VERSION: "341"
         GENERATE_INFOPLIST_FILE: NO
         TARGETED_DEVICE_FAMILY: "1,2"
         SKIP_INSTALL: YES

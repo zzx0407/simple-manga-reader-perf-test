@@ -73,12 +73,12 @@ struct VolumeReaderView: View {
                 .frame(maxWidth: 300)
                 .liquidGlass(cornerRadius: 22, variant: .clear, fallbackDark: true)
                 .padding(.horizontal, 32)
-                .transition(.scale(scale: 0.88).combined(with: .opacity))
+                .transition(.opacity)
                 .allowsHitTesting(false)
                 .zIndex(20)
             }
         }
-        .animation(.easeInOut(duration: 0.2), value: toast?.id)
+        .animation(.easeOut(duration: 0.15), value: toast?.id)
         .navigationTitle(currentURL?.deletingPathExtension().lastPathComponent ?? "漫画")
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(true)
@@ -102,7 +102,7 @@ struct VolumeReaderView: View {
             guard let currentID = toast?.id else { return }
             try? await Task.sleep(nanoseconds: 2_600_000_000)
             if !Task.isCancelled, toast?.id == currentID {
-                withAnimation(.easeInOut(duration: 0.2)) {
+                withAnimation(.easeOut(duration: 0.15)) {
                     toast = nil
                 }
             }

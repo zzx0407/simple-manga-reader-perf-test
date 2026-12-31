@@ -37,16 +37,10 @@ struct NovelFolderView: View {
     @EnvironmentObject private var library: NovelLibraryStore
     @EnvironmentObject private var personalization: AppPersonalization
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var items: [NovelFolderItem] = []
     @State private var loadError: String?
     @State private var searchText = ""
-    @State private var revealRows = false
-
-    private var motionActive: Bool {
-        personalization.motionEnabled && !reduceMotion
-    }
 
     private var filteredItems: [NovelFolderItem] {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -102,6 +96,7 @@ struct NovelFolderView: View {
                 )
             } else {
                 ScrollView {
+                    let shownItems = filteredItems
                     LazyVStack(spacing: 14) {
                         if personalization.showLibraryInsights {
                             insightsRow
@@ -109,13 +104,12 @@ struct NovelFolderView: View {
 
                         if let continueItem {
                             continueReadingCard(item: continueItem.item, progress: continueItem.progress)
-                                .transition(.scale(scale: 0.97).combined(with: .opacity))
                         }
 
-                        if filteredItems.isEmpty {
+                        if shownItems.isEmpty {
                             emptySearchState
                         } else {
-                            libraryContent
+                            libraryContent(shownItems)
                         }
                     }
                     .padding(.horizontal, 16)
@@ -123,7 +117,6 @@ struct NovelFolderView: View {
                     .padding(.bottom, 36)
                 }
                 .scrollIndicators(.hidden)
-                .animation(motionActive ? .spring(response: 0.38, dampingFraction: 0.84) : nil, value: searchText)
             }
         }
         .navigationTitle(url.lastPathComponent.isEmpty ? "小说" : url.lastPathComponent)
@@ -133,9 +126,6 @@ struct NovelFolderView: View {
             placement: .navigationBarDrawer(displayMode: .always),
             prompt: "搜索小说"
         )
-        .onChange(of: personalization.libraryLayout) { _, _ in
-            replayReveal()
-        }
         .task(id: url) {
             await load()
         }
@@ -222,7 +212,7 @@ struct NovelFolderView: View {
                 }
             }
             .padding(13)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 22, style: .continuous)
                     .strokeBorder(personalization.accentColor.opacity(0.24), lineWidth: 1)
@@ -244,9 +234,7 @@ struct NovelFolderView: View {
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
             Button("清除搜索") {
-                withAnimation(motionActive ? .spring(response: 0.34, dampingFraction: 0.82) : nil) {
-                    searchText = ""
-                }
+                searchText = ""
             }
             .font(.footnote.weight(.semibold))
             .foregroundStyle(personalization.accentColor)
@@ -256,7 +244,7 @@ struct NovelFolderView: View {
         }
         .padding(.vertical, 42)
         .frame(maxWidth: .infinity)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
     }
 
     private var cardStroke: Color {
@@ -270,22 +258,20 @@ struct NovelFolderView: View {
     // MARK: - 卡片 / 网格
 
     @ViewBuilder
-    private var libraryContent: some View {
+    private func libraryContent(_ shownItems: [NovelFolderItem]) -> some View {
         if personalization.libraryLayout == .grid {
             LazyVGrid(
                 columns: [GridItem(.adaptive(minimum: 102, maximum: 150), spacing: 13)],
                 spacing: 16
             ) {
-                ForEach(filteredItems.indices, id: \.self) { index in
-                    let item = filteredItems[index]
-                    gridCell(item, index: index)
+                ForEach(shownItems.indices, id: \.self) { index in
+                    gridCell(shownItems[index], index: index)
                 }
             }
         } else {
             LazyVStack(spacing: 10) {
-                ForEach(filteredItems.indices, id: \.self) { index in
-                    let item = filteredItems[index]
-                    cardCell(item, index: index)
+                ForEach(shownItems.indices, id: \.self) { index in
+                    cardCell(shownItems[index], index: index)
                 }
             }
         }
@@ -319,14 +305,6 @@ struct NovelFolderView: View {
                 }
             }
         }
-        .opacity(revealRows ? 1 : 0)
-        .offset(y: revealRows ? 0 : 14)
-        .animation(
-            motionActive
-                ? .spring(response: 0.42, dampingFraction: 0.86).delay(Double(min(index, 10)) * 0.028)
-                : nil,
-            value: revealRows
-        )
     }
 
     @ViewBuilder
@@ -357,14 +335,6 @@ struct NovelFolderView: View {
                 }
             }
         }
-        .opacity(revealRows ? 1 : 0)
-        .scaleEffect(revealRows ? 1 : 0.94)
-        .animation(
-            motionActive
-                ? .spring(response: 0.42, dampingFraction: 0.86).delay(Double(min(index, 10)) * 0.028)
-                : nil,
-            value: revealRows
-        )
     }
 
     private func directoryCard(_ item: NovelFolderItem) -> some View {
@@ -406,7 +376,7 @@ struct NovelFolderView: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 20, style: .continuous)
                 .strokeBorder(cardStroke, lineWidth: 0.8)
@@ -481,7 +451,7 @@ struct NovelFolderView: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 22, style: .continuous)
                 .strokeBorder(cardStroke, lineWidth: 0.8)
@@ -523,7 +493,7 @@ struct NovelFolderView: View {
         }
         .padding(8)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .strokeBorder(cardStroke, lineWidth: 0.8)
@@ -544,7 +514,7 @@ struct NovelFolderView: View {
                             .font(.footnote.weight(.bold))
                             .foregroundStyle(.green)
                             .padding(7)
-                            .background(.ultraThinMaterial, in: Circle())
+                            .background(Color.black.opacity(0.36), in: Circle())
                             .padding(6)
                     }
                 }
@@ -584,7 +554,7 @@ struct NovelFolderView: View {
         }
         .padding(8)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .strokeBorder(cardStroke, lineWidth: 0.8)
@@ -593,17 +563,9 @@ struct NovelFolderView: View {
         .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 
-    private func replayReveal() {
-        revealRows = false
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.035) {
-            revealRows = true
-        }
-    }
-
     /// 目录枚举放到后台线程，避免网盘或大目录卡住界面。
     private func load() async {
         searchText = ""
-        revealRows = false
         let folder = url
         let scanTask = Task.detached(priority: .userInitiated) { () -> (items: [NovelFolderItem], error: String?) in
             do {
@@ -647,7 +609,6 @@ struct NovelFolderView: View {
         guard !Task.isCancelled else { return }
         items = scanned.items
         loadError = scanned.error
-        replayReveal()
     }
 }
 

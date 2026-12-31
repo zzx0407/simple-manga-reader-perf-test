@@ -82,9 +82,6 @@ struct FolderView: View {
     @State private var isSelecting = false
     @State private var selectedURLs: Set<URL> = []
     @State private var resumeDestination: ReaderDestination?
-    @State private var revealRows = false
-
-    @Namespace private var filterNamespace
 
     private var motionActive: Bool {
         personalization.motionEnabled && !reduceMotion
@@ -226,16 +223,10 @@ struct FolderView: View {
         .safeAreaInset(edge: .bottom) {
             if isSelecting {
                 selectionBar
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .transition(.opacity)
             }
         }
-        .animation(motionActive ? .spring(response: 0.34, dampingFraction: 0.82) : nil, value: isSelecting)
-        .onChange(of: filter) { _, _ in
-            replayReveal()
-        }
-        .onChange(of: personalization.libraryLayout) { _, _ in
-            replayReveal()
-        }
+        .animation(motionActive ? .easeOut(duration: 0.16) : nil, value: isSelecting)
         .task(id: url) {
             await load()
         }
@@ -244,7 +235,8 @@ struct FolderView: View {
     // MARK: - 主滚动区
 
     private var libraryScroll: some View {
-        ScrollView {
+        let shownItems = visibleItems
+        return ScrollView {
             LazyVStack(spacing: 14) {
                 if personalization.showLibraryInsights {
                     insightsRow
@@ -254,13 +246,12 @@ struct FolderView: View {
 
                 if let continueItem {
                     continueReadingCard(item: continueItem.item, record: continueItem.record)
-                        .transition(.scale(scale: 0.97).combined(with: .opacity))
                 }
 
-                if visibleItems.isEmpty {
+                if shownItems.isEmpty {
                     emptyFilterState
                 } else {
-                    libraryContent
+                    libraryContent(shownItems)
                 }
             }
             .padding(.horizontal, 16)
@@ -268,8 +259,6 @@ struct FolderView: View {
             .padding(.bottom, isSelecting ? 24 : 36)
         }
         .scrollIndicators(.hidden)
-        .animation(motionActive ? .spring(response: 0.38, dampingFraction: 0.84) : nil, value: filter)
-        .animation(motionActive ? .spring(response: 0.38, dampingFraction: 0.84) : nil, value: searchText)
     }
 
     private var insightsRow: some View {
@@ -304,9 +293,7 @@ struct FolderView: View {
                 ForEach(FolderListFilter.allCases) { option in
                     Button {
                         guard filter != option else { return }
-                        withAnimation(motionActive ? .spring(response: 0.34, dampingFraction: 0.8) : nil) {
-                            filter = option
-                        }
+                        filter = option
                     } label: {
                         HStack(spacing: 5) {
                             Text(option.title)
@@ -320,7 +307,9 @@ struct FolderView: View {
                         .padding(.horizontal, 13)
                         .padding(.vertical, 8)
                         .background {
-                            if filter == option {
+                            ZStack {
+                                Capsule()
+                                    .fill(Color.primary.opacity(0.065))
                                 Capsule()
                                     .fill(
                                         LinearGradient(
@@ -332,11 +321,7 @@ struct FolderView: View {
                                             endPoint: .trailing
                                         )
                                     )
-                                    .shadow(color: personalization.accentColor.opacity(0.24), radius: 5, y: 2)
-                                    .matchedGeometryEffect(id: "folder-filter-pill", in: filterNamespace)
-                            } else {
-                                Capsule()
-                                    .fill(Color.primary.opacity(0.065))
+                                    .opacity(filter == option ? 1 : 0)
                             }
                         }
                         .contentShape(Capsule())
@@ -346,6 +331,7 @@ struct FolderView: View {
             }
             .padding(.vertical, 2)
         }
+        .animation(motionActive ? .easeOut(duration: 0.14) : nil, value: filter)
     }
 
     private func continueReadingCard(item: FolderItem, record: ReadingRecord) -> some View {
@@ -404,7 +390,7 @@ struct FolderView: View {
                 }
             }
             .padding(13)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 22, style: .continuous)
                     .strokeBorder(personalization.accentColor.opacity(0.24), lineWidth: 1)
@@ -426,10 +412,8 @@ struct FolderView: View {
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
             Button("查看全部") {
-                withAnimation(motionActive ? .spring(response: 0.34, dampingFraction: 0.82) : nil) {
-                    filter = .all
-                    searchText = ""
-                }
+                filter = .all
+                searchText = ""
             }
             .font(.footnote.weight(.semibold))
             .foregroundStyle(personalization.accentColor)
@@ -439,32 +423,28 @@ struct FolderView: View {
         }
         .padding(.vertical, 42)
         .frame(maxWidth: .infinity)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
     }
 
     // MARK: - 列表 / 网格
 
     @ViewBuilder
-    private var libraryContent: some View {
+    private func libraryContent(_ shownItems: [FolderItem]) -> some View {
         if personalization.libraryLayout == .grid {
             LazyVGrid(
                 columns: [GridItem(.adaptive(minimum: 102, maximum: 150), spacing: 13)],
                 spacing: 16
             ) {
-                ForEach(visibleItems.indices, id: \.self) { index in
-                    let item = visibleItems[index]
-                    gridCell(item, index: index)
+                ForEach(shownItems.indices, id: \.self) { index in
+                    gridCell(shownItems[index], index: index)
                 }
             }
-            .transition(.opacity)
         } else {
             LazyVStack(spacing: 10) {
-                ForEach(visibleItems.indices, id: \.self) { index in
-                    let item = visibleItems[index]
-                    cardCell(item, index: index)
+                ForEach(shownItems.indices, id: \.self) { index in
+                    cardCell(shownItems[index], index: index)
                 }
             }
-            .transition(.opacity)
         }
     }
 
@@ -501,14 +481,6 @@ struct FolderView: View {
                 }
             }
         }
-        .opacity(revealRows ? 1 : 0)
-        .offset(y: revealRows ? 0 : 14)
-        .animation(
-            motionActive
-                ? .spring(response: 0.42, dampingFraction: 0.86).delay(Double(min(index, 10)) * 0.028)
-                : nil,
-            value: revealRows
-        )
     }
 
     @ViewBuilder
@@ -544,14 +516,6 @@ struct FolderView: View {
                 }
             }
         }
-        .opacity(revealRows ? 1 : 0)
-        .scaleEffect(revealRows ? 1 : 0.94)
-        .animation(
-            motionActive
-                ? .spring(response: 0.42, dampingFraction: 0.86).delay(Double(min(index, 10)) * 0.028)
-                : nil,
-            value: revealRows
-        )
     }
 
     private var cardStroke: Color {
@@ -601,7 +565,7 @@ struct FolderView: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 20, style: .continuous)
                 .strokeBorder(cardStroke, lineWidth: 0.8)
@@ -684,7 +648,7 @@ struct FolderView: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 22, style: .continuous)
                 .strokeBorder(
@@ -731,7 +695,7 @@ struct FolderView: View {
         }
         .padding(8)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .strokeBorder(cardStroke, lineWidth: 0.8)
@@ -765,7 +729,7 @@ struct FolderView: View {
                         .font(.footnote.weight(.bold))
                         .foregroundStyle(.green)
                         .padding(7)
-                        .background(.ultraThinMaterial, in: Circle())
+                        .background(Color.black.opacity(0.36), in: Circle())
                         .padding(6)
                 }
             }
@@ -805,7 +769,7 @@ struct FolderView: View {
         }
         .padding(8)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .strokeBorder(
@@ -887,26 +851,19 @@ struct FolderView: View {
 
     private func startSelection() {
         selectedURLs.removeAll()
-        withAnimation(motionActive ? .spring(response: 0.32, dampingFraction: 0.82) : nil) {
-            isSelecting = true
-        }
-        replayReveal()
+        isSelecting = true
     }
 
     private func finishSelection() {
-        withAnimation(motionActive ? .spring(response: 0.32, dampingFraction: 0.82) : nil) {
-            isSelecting = false
-        }
+        isSelecting = false
         selectedURLs.removeAll()
     }
 
     private func toggleSelection(_ target: URL) {
-        withAnimation(motionActive ? .spring(response: 0.26, dampingFraction: 0.8) : nil) {
-            if selectedURLs.contains(target) {
-                selectedURLs.remove(target)
-            } else {
-                selectedURLs.insert(target)
-            }
+        if selectedURLs.contains(target) {
+            selectedURLs.remove(target)
+        } else {
+            selectedURLs.insert(target)
         }
     }
 
@@ -940,15 +897,6 @@ struct FolderView: View {
         )
     }
 
-    // MARK: - 入场动画
-
-    private func replayReveal() {
-        revealRows = false
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.035) {
-            revealRows = true
-        }
-    }
-
     // MARK: - 读取目录
 
     /// 目录枚举和子文件夹探测放到后台线程，并带短时缓存；同时预先算好可阅读卷列表与索引。
@@ -957,7 +905,6 @@ struct FolderView: View {
         selectedURLs.removeAll()
         searchText = ""
         filter = .all
-        revealRows = false
 
         let folder = url
         let scanTask = Task.detached(priority: .userInitiated) {
@@ -980,7 +927,6 @@ struct FolderView: View {
             indices[itemURL] = index
         }
         volumeIndexByURL = indices
-        replayReveal()
     }
 }
 
@@ -1031,10 +977,7 @@ struct CoverThumbnail: View {
         )
         .shadow(color: Color.black.opacity(0.18), radius: 5, y: 2)
         .task(id: url) {
-            let loaded = await covers.cover(for: url)
-            withAnimation(.easeInOut(duration: 0.22)) {
-                image = loaded
-            }
+            image = await covers.cover(for: url)
         }
     }
 
@@ -1044,7 +987,6 @@ struct CoverThumbnail: View {
                 Image(uiImage: image)
                     .resizable()
                     .scaledToFill()
-                    .transition(.opacity.combined(with: .scale(scale: 1.03)))
             } else {
                 LinearGradient(
                     colors: [

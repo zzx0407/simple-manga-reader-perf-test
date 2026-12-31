@@ -321,11 +321,11 @@ struct PagedReader: View {
                     if let target = resumeTarget {
                         resumeButton(target: target)
                             .padding(.top, 10)
-                            .transition(.move(edge: .top).combined(with: .opacity))
+                            .transition(.opacity)
                     }
                     Spacer()
                     bottomBar
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                        .transition(.opacity)
                 }
                 .transition(.opacity)
             }
@@ -341,14 +341,14 @@ struct PagedReader: View {
                     Spacer()
                 }
                 .padding(.top, 12)
-                .transition(.move(edge: .top).combined(with: .opacity))
+                .transition(.opacity)
                 .allowsHitTesting(false)
             }
         }
         .animation(
             personalization.motionEnabled && !reduceMotion
-                ? .spring(response: 0.34, dampingFraction: 0.84)
-                : .easeInOut(duration: 0.18),
+                ? .easeOut(duration: 0.16)
+                : nil,
             value: pageBadgeVisible
         )
     }
@@ -363,8 +363,8 @@ struct PagedReader: View {
         }
         withAnimation(
             personalization.motionEnabled && !reduceMotion
-                ? .spring(response: 0.32, dampingFraction: 0.82)
-                : .easeInOut(duration: 0.18)
+                ? .easeOut(duration: 0.16)
+                : nil
         ) {
             pageBadgeVisible = true
         }
@@ -372,7 +372,7 @@ struct PagedReader: View {
         pageBadgeTask = Task { @MainActor in
             try? await Task.sleep(nanoseconds: 1_250_000_000)
             guard !Task.isCancelled else { return }
-            withAnimation(.easeOut(duration: 0.22)) {
+            withAnimation(.easeOut(duration: 0.16)) {
                 pageBadgeVisible = false
             }
         }
@@ -462,7 +462,7 @@ struct PagedReader: View {
                         Image(systemName: isCurrentBookmarked ? "bookmark.fill" : "bookmark")
                             .foregroundStyle(isCurrentBookmarked ? Color.orange : Color.white)
                             .scaleEffect(isCurrentBookmarked ? 1.12 : 1)
-                            .animation(.spring(response: 0.3, dampingFraction: 0.62), value: isCurrentBookmarked)
+                            .animation(.easeOut(duration: 0.14), value: isCurrentBookmarked)
                     }
                     .accessibilityLabel(isCurrentBookmarked ? "取消书签" : "添加书签")
 
@@ -646,9 +646,9 @@ struct PagedReader: View {
 
     private func setControlsHidden(_ hidden: Bool) {
         guard controlsHidden != hidden else { return }
-        let animation: Animation = personalization.motionEnabled && !reduceMotion
-            ? .spring(response: 0.34, dampingFraction: 0.84)
-            : .easeInOut(duration: 0.18)
+        let animation: Animation? = personalization.motionEnabled && !reduceMotion
+            ? .easeOut(duration: 0.16)
+            : nil
         withAnimation(animation) {
             controlsHidden = hidden
         }
@@ -687,7 +687,7 @@ struct PagedReader: View {
 
     private func switchToVertical() {
         let animation: Animation? = personalization.motionEnabled && !reduceMotion
-            ? .spring(response: 0.36, dampingFraction: 0.86)
+            ? .easeOut(duration: 0.18)
             : nil
         withAnimation(animation) {
             controlsHidden = false
@@ -699,7 +699,7 @@ struct PagedReader: View {
         let clampedRaw = min(max(rawPage, 0), max(source.pageCount - 1, 0))
         let targetSlot = slotIndex(forRaw: clampedRaw, in: slots)
         let animation: Animation? = personalization.motionEnabled && !reduceMotion
-            ? .spring(response: 0.36, dampingFraction: 0.86)
+            ? .easeOut(duration: 0.18)
             : nil
         withAnimation(animation) {
             isVerticalMode = false
