@@ -2,6 +2,48 @@ import Foundation
 
 /// 正文阅读和列表封面共用的图片收集/排序规则，避免两处不一致导致“列表有封面、打开却跳过封面”。
 enum MangaFileOrder {
+    private struct CollectionCacheEntry {
+        let urls: [URL]
+        let modificationDate: Date?
+        let fileSize: Int?
+        let createdAt: Date
+    }
+
+    private final class CollectionCache {
+        private let lock = NSLock()
+        private var entries: [String: CollectionCacheEntry] = [:]
+
+        func get(_ key: String) -> CollectionCacheEntry? {
+            lock.lock()
+            defer { lock.unlock() }
+            return entries[key]
+        }
+
+        func set(_ entry: CollectionCacheEntry, for key: String) {
+            lock.lock()
+            entries[key] = entry
+            lock.unlock()
+        }
+
+        func removeAll() {
+            lock.lock()
+            entries.removeAll()
+            lock.unlock()
+        }
+    }
+
+    private static let collectionCache = CollectionCache()
+    private static let collectionCacheTTL: TimeInterval = 20
+
+    static func clearCollectionCache() {
+        collectionCache.removeAll()
+    }
+
+    private static func directorySignature(of url: URL) -> (date: Date?, size: Int?) {
+        let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+        return (values?.contentModificationDate, values?.fileSize)
+    }
+
     static let imageExtensions: Set<String> = [
         "jpg", "jpeg", "png", "webp", "gif", "bmp",
         "tif", "tiff", "heic", "heif", "avif"
@@ -63,8 +105,21 @@ enum MangaFileOrder {
 
     static func collectImages(in dir: URL) -> [URL] {
         let basePath = dir.standardizedFileURL.path
+        let signature = directorySignature(of: dir)
+        if let cached = collectionCache.get(basePath),
+           cached.modificationDate == signature.date,
+           cached.fileSize == signature.size,
+           Date().timeIntervalSince(cached.createdAt) < collectionCacheTTL {
+            return cached.urls
+        }
         guard let subpaths = try? FileManager.default.subpathsOfDirectory(atPath: basePath),
-              !subpaths.isEmpty else { return [] }
+              !subpaths.isEmpty else {
+            collectionCache.set(
+                CollectionCacheEntry(urls: [], modificationDate: signature.date, fileSize: signature.size, createdAt: Date()),
+                for: basePath
+            )
+            return []
+        }
 
         var items: [SortItem] = []
         items.reserveCapacity(subpaths.count)
@@ -73,11 +128,22 @@ enum MangaFileOrder {
             guard imageExtensions.contains((rel as NSString).pathExtension.lowercased()) else { continue }
             items.append(SortItem(relativePath: rel))
         }
-        guard !items.isEmpty else { return [] }
+        guard !items.isEmpty else {
+            collectionCache.set(
+                CollectionCacheEntry(urls: [], modificationDate: signature.date, fileSize: signature.size, createdAt: Date()),
+                for: basePath
+            )
+            return []
+        }
         if items.count > 1 {
             items.sort { compareSortItems($0, $1) == .orderedAscending }
         }
-        return items.map { URL(fileURLWithPath: basePath + "/" + $0.relativePath) }
+        let urls = items.map { URL(fileURLWithPath: basePath + "/" + $0.relativePath) }
+        collectionCache.set(
+            CollectionCacheEntry(urls: urls, modificationDate: signature.date, fileSize: signature.size, createdAt: Date()),
+            for: basePath
+        )
+        return urls
     }
 
     /// 只找排序后的第一张图片（列表封面用），避免把整个图片文件夹完整排序一遍。
